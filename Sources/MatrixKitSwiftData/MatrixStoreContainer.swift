@@ -21,6 +21,7 @@ public enum MatrixStore {
             SDRoomImagePack.self,
             SDAccountData.self,
             SDRoomAccountData.self,
+            SDStickyEvent.self,
         ])
     }
 
