@@ -56,6 +56,8 @@ public final class MatrixClient {
     public let accountData: AccountDataClient
     /// Sending, redacting, reacting, and paginating messages.
     public let messages: MessageClient
+    /// Scheduling and managing delayed events (MSC4140).
+    public let delayedEvents: DelayedEventsClient
     /// Full-text message search.
     public let search: SearchClient
     /// MXC upload/download and authenticated `mxc://` URLs.
@@ -164,6 +166,7 @@ public final class MatrixClient {
         self.spaces = SpacesClient(transport: transport, session: session)
         self.accountData = AccountDataClient(transport: transport, session: session)
         self.messages = MessageClient(transport: transport, session: session)
+        self.delayedEvents = DelayedEventsClient(transport: transport, session: session)
         self.search = SearchClient(transport: transport, session: session)
         self.media = MediaClient(transport: transport, session: session)
         self.profile = ProfileClient(transport: transport, session: session)
@@ -1442,6 +1445,31 @@ public final class MatrixClient {
         return try await roomCrypto.sendEncryptedContent(
             roomId, content, eventType: eventType, deviceId: ownDevice,
             transactionId: transactionId, stickyDurationMs: stickyDurationMs)
+    }
+
+    /// Schedule encrypted content as a delayed event (MSC4140): share the
+    /// room's Megolm session as `sendEncryptedContent` does, encrypt now,
+    /// and have the server send the `m.room.encrypted` envelope after
+    /// `delayMs`. `eventType` is the inner type recipients decrypt.
+    /// Returns the `delay_id`.
+    @discardableResult
+    public func scheduleEncryptedDelayedEvent(
+        _ roomId: RoomId, _ content: any Encodable & Sendable,
+        eventType: String, delayMs: Int,
+        stickyDurationMs: Int? = nil,
+        transactionId: TransactionId = .random()
+    ) async throws -> String {
+        let members = try await rooms.joinedMembers(roomId)
+        let ownDevice = deviceId
+        try await roomCrypto.ensureShared(
+            roomId: roomId, users: Array(members.keys),
+            excludingDevice: ownDevice)
+        let envelope = try await roomCrypto.encryptContent(
+            roomId, content, eventType: eventType, deviceId: ownDevice)
+        return try await delayedEvents.schedule(
+            roomId, eventType: RoomCrypto.roomEncryptedType, content: envelope,
+            delayMs: delayMs, stickyDurationMs: stickyDurationMs,
+            transactionId: transactionId)
     }
 
     /// Choose which devices receive room keys: when sending, on

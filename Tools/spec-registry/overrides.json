@@ -89,6 +89,24 @@
       "pathTemplate": "/get_token",
       "requiresAuth": false,
       "sourceFile": "LiveKit SFU (harness loopback)"
+    },
+    {
+      "method": "PUT",
+      "pathTemplate": "/_matrix/client/v3/rooms/{roomId}/delayed_event/{eventType}/{txnId}",
+      "requiresAuth": true,
+      "sourceFile": "MSC4140 (harness)"
+    },
+    {
+      "method": "POST",
+      "pathTemplate": "/_matrix/client/v1/delayed_events/{delayId}/{action}",
+      "requiresAuth": true,
+      "sourceFile": "MSC4140 (harness)"
+    },
+    {
+      "method": "GET",
+      "pathTemplate": "/_matrix/client/v1/delayed_events/{delayId}",
+      "requiresAuth": true,
+      "sourceFile": "MSC4140 (harness)"
     }
   ]
 }

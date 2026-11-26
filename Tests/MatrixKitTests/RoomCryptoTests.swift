@@ -122,6 +122,29 @@ struct RoomCryptoTests {
         #expect(decrypted?.stickyDurationRemainingMs == 1_000)
     }
 
+    @Test("encryptContent returns a decryptable envelope without sending")
+    func encryptWithoutSend() async throws {
+        let (room, aliceUser, bobUser) = try roomFixture()
+        let (alice, bob, aliceSharer, aliceSender) = try wirePair()
+        await aliceSharer.setDevices([bobUser.value: ["BOB"]])
+        try await alice.shareRoomKey(roomId: room, users: [bobUser])
+        let shares = await aliceSharer.shares
+        await bob.receiveRoomKey(BasicEvent(
+            type: "m.room_key", sender: aliceUser, content: shares[0].content))
+        let envelope = try await alice.encryptContent(
+            room, ["sticky_key": AnyCodable.string("m1")], eventType: "m.rtc.member",
+            deviceId: DeviceId("ALICE"))
+        #expect(await aliceSender.sent.isEmpty)
+        #expect(envelope["algorithm"] == .string("m.megolm.v1.aes-sha2"))
+        #expect(envelope["device_id"] == .string("ALICE"))
+        let wire = MessageEvent(
+            type: "m.room.encrypted", eventId: EventId(unchecked: "$d1"),
+            sender: aliceUser, roomId: room, originServerTs: 1, content: envelope)
+        let decrypted = await bob.decryptRoomEvent(wire, in: room)
+        #expect(decrypted?.type == "m.rtc.member")
+        #expect(decrypted?.content["sticky_key"] == .string("m1"))
+    }
+
     @Test("encrypted send forwards the sticky duration to the envelope")
     func encryptedSendSticky() async throws {
         let (room, _, _) = try roomFixture()

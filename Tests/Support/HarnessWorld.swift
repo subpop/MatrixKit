@@ -902,6 +902,123 @@ public actor HarnessWorld {
         delayedCancels
     }
 
+    // MARK: - Delayed events (MSC4140, stable)
+
+    /// A stable delayed event as the fake server tracks it.
+    public struct StableDelayed: Sendable {
+        public var owner: String
+        public var roomId: String
+        public var type: String
+        public var stateKey: String?
+        public var stickyDurationMs: Int?
+        public var delayMs: Int
+        public var delayedSinceTs: Int
+        public var content: [String: AnyCodable]
+        /// `"sent"` / `"cancelled"` once finalised.
+        public var outcome: String?
+        public var sentEventId: String?
+    }
+
+    /// Server limits advertised in `m.delayed_events` and enforced here.
+    public private(set) var delayedMaxDelayMs = 86_400_000
+    public private(set) var delayedMaxScheduled = 10
+    private var stableDelayed: [String: StableDelayed] = [:]
+    /// Fake clock for `delayed_since_ts`; advance to observe restarts.
+    private var delayedClockMs = 1_700_000_000_000
+
+    public func setDelayedLimits(maxDelayMs: Int, maxScheduled: Int) {
+        delayedMaxDelayMs = maxDelayMs
+        delayedMaxScheduled = maxScheduled
+    }
+
+    public func advanceDelayedClock(byMs ms: Int) {
+        delayedClockMs += ms
+    }
+
+    public func stableDelayedEvent(_ id: String) -> StableDelayed? {
+        stableDelayed[id]
+    }
+
+    public func scheduleStableDelayed(
+        bearer: String, roomId: String, type: String, request: HarnessRequest
+    ) -> HarnessResponse {
+        guard let body = try? request.decodeBody([String: AnyCodable].self),
+            case .int(let delayMs)? = body["delay_ms"], delayMs > 0,
+            let content = body["content"]?.objectValue
+        else {
+            return .matrixError(code: "M_BAD_JSON", message: "Invalid delayed event", status: 400)
+        }
+        let stateKey = body["state_key"]?.stringValue
+        let sticky = body["sticky_duration_ms"]?.intValue
+        if stateKey != nil, sticky != nil {
+            return .matrixError(
+                code: "M_INVALID_PARAM",
+                message: "state_key and sticky_duration_ms are exclusive", status: 400)
+        }
+        guard delayMs <= delayedMaxDelayMs else {
+            return .matrixError(code: "M_DELAY_TOO_LARGE", message: "Delay too large", status: 400)
+        }
+        let owner = senderOf(bearer: bearer).value
+        let pending = stableDelayed.values.filter { $0.owner == owner && $0.outcome == nil }
+        guard pending.count < delayedMaxScheduled else {
+            return .matrixError(
+                code: "M_LIMIT_EXCEEDED", message: "Too many delayed events", status: 429)
+        }
+        delayCounter += 1
+        let id = "sd\(delayCounter)"
+        stableDelayed[id] = StableDelayed(
+            owner: owner, roomId: roomId, type: type, stateKey: stateKey,
+            stickyDurationMs: sticky, delayMs: delayMs, delayedSinceTs: delayedClockMs,
+            content: content)
+        return .raw(#"{"delay_id":"\#(id)"}"#)
+    }
+
+    public func manageStableDelayed(bearer: String, id: String, action: String) -> HarnessResponse {
+        guard var record = stableDelayed[id], record.owner == senderOf(bearer: bearer).value
+        else {
+            return .matrixError(code: "M_NOT_FOUND", message: "No such delayed event", status: 404)
+        }
+        switch (action, record.outcome) {
+        case ("send", "sent"), ("cancel", "cancelled"):
+            return .json(EmptyResponse())  // idempotent retry
+        case (_, .some):
+            return .matrixError(code: "M_UNKNOWN", message: "Already finalised", status: 409)
+        case ("send", nil):
+            record.outcome = "sent"
+            record.sentEventId = mintWireID().value
+        case ("cancel", nil):
+            record.outcome = "cancelled"
+        case ("restart", nil):
+            record.delayedSinceTs = delayedClockMs
+        default:
+            return .matrixError(code: "M_UNRECOGNIZED", message: "Unknown action", status: 400)
+        }
+        stableDelayed[id] = record
+        return .json(EmptyResponse())
+    }
+
+    public func getStableDelayed(bearer: String, id: String) -> HarnessResponse {
+        guard let record = stableDelayed[id], record.owner == senderOf(bearer: bearer).value
+        else {
+            return .matrixError(code: "M_NOT_FOUND", message: "No such delayed event", status: 404)
+        }
+        var body: [String: AnyCodable] = [
+            "delay_id": .string(id),
+            "room_id": .string(record.roomId),
+            "type": .string(record.type),
+            "delay_ms": .int(record.delayMs),
+            "delayed_since_ts": .int(record.delayedSinceTs),
+            "content": .object(record.content),
+        ]
+        if let stateKey = record.stateKey { body["state_key"] = .string(stateKey) }
+        if record.outcome != nil {
+            var finalised: [String: AnyCodable] = ["finalised_ts": .int(delayedClockMs)]
+            if let eventId = record.sentEventId { finalised["event_id"] = .string(eventId) }
+            body["finalised"] = .object(finalised)
+        }
+        return .json(body)
+    }
+
     public func sfuToken() -> HarnessResponse {
         .raw(#"{"url": "wss://livekit.test", "jwt": "livekit-jwt"}"#)
     }
@@ -1153,8 +1270,10 @@ public actor HarnessWorld {
     }
 
     public func capabilitiesGet() -> HarnessResponse {
-        .json(ServerCapabilities(roomVersions: RoomVersionsCapability(
-            default: "11", available: ["11": "Stable"])))
+        .json(ServerCapabilities(
+            roomVersions: RoomVersionsCapability(default: "11", available: ["11": "Stable"]),
+            delayedEvents: DelayedEventsCapability(
+                maxDelayMs: delayedMaxDelayMs, maxScheduled: delayedMaxScheduled)))
     }
 
     // MARK: - To-device

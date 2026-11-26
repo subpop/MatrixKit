@@ -1192,6 +1192,50 @@ struct FacadeComplianceTests {
         }
     }
 
+    @Test("Encrypted delayed events share the session and schedule ciphertext")
+    @MainActor
+    func encryptedDelayedEvent() async throws {
+        try await withHarness { harness in
+            let world = await harness.world
+            let client = await client(harness)
+            try await client.olm.configure(
+                identity: DeviceIdentityKeys.generate(),
+                userId: UserId(unchecked: "@alice:test"),
+                deviceId: DeviceId("ALICEDEVICE"))
+            try await client.olm.ensureKeys()
+            let roomId = try await client.createRoom(CreateRoomRequest())
+            let bobUser = UserId(unchecked: "@bob:test")
+            let (bobAccess, _) = await world.mintTokens(
+                userId: bobUser, deviceId: DeviceId("BOB"))
+            let bobTransport = MatrixTransport(homeserver: await harness.baseURL)
+            await harness.trackTransport(bobTransport)
+            let bobSession = Session(
+                homeserver: await harness.baseURL, userId: bobUser,
+                deviceId: DeviceId("BOB"), accessToken: bobAccess)
+            try await RoomClient(transport: bobTransport, session: bobSession).join(roomId)
+            let bobOlm = OlmConnector(
+                keys: KeyClient(transport: bobTransport, session: bobSession),
+                sender: FakeSender())
+            try await bobOlm.configure(
+                identity: DeviceIdentityKeys.generate(),
+                userId: bobUser, deviceId: DeviceId("BOB"))
+            try await bobOlm.ensureKeys()
+            let delayId = try await client.scheduleEncryptedDelayedEvent(
+                roomId, ["sticky_key": AnyCodable.string("m1")],
+                eventType: "m.rtc.member", delayMs: 30_000, stickyDurationMs: 3_600_000)
+            let record = try #require(await world.stableDelayedEvent(delayId))
+            // The server only ever sees the envelope; the inner type and
+            // sticky_key stay encrypted.
+            #expect(record.type == "m.room.encrypted")
+            #expect(record.content["ciphertext"]?.stringValue != nil)
+            #expect(record.content["device_id"] == .string("ALICEDEVICE"))
+            #expect(record.content["sticky_key"] == nil)
+            #expect(record.stickyDurationMs == 3_600_000)
+            #expect(!(await world.recordedToDeviceSends()).isEmpty)
+            try? await client.transport.shutdown()
+        }
+    }
+
     @Test("Room key injection and unknown sessions route")
     @MainActor
     func keyInjection() async throws {
