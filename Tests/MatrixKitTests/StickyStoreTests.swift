@@ -203,6 +203,25 @@ struct StickyStoreTests {
         #expect(try reader.rtcSlotContents(roomId: Self.room).keys.sorted() == ["m.call#room"])
     }
 
+    @Test("Adopting a fetched slot fills only missing rows and creates no rooms")
+    func adoptRTCSlot() async throws {
+        let (writer, reader) = try makeStore()
+        let open: [String: AnyCodable] = [
+            "status": .string("open"), "application": .object(["type": .string("m.call")]),
+        ]
+        let closed: [String: AnyCodable] = ["status": .string("closed")]
+        // Unknown room: the slot is stored, but no room row appears.
+        try await writer.adoptRTCSlot(roomId: Self.room, slotId: "m.call#room", content: open)
+        #expect(try reader.rtcSlotContents(roomId: Self.room)["m.call#room"] == open)
+        #expect(try reader.roomDetail(Self.room) == nil)
+        // An existing row (e.g. from sync) is never overwritten.
+        try await writer.adoptRTCSlot(roomId: Self.room, slotId: "m.call#room", content: closed)
+        #expect(try reader.rtcSlotContents(roomId: Self.room)["m.call#room"] == open)
+        // Empty content is ignored.
+        try await writer.adoptRTCSlot(roomId: Self.room, slotId: "m.call#other", content: [:])
+        #expect(try reader.rtcSlotContents(roomId: Self.room)["m.call#other"] == nil)
+    }
+
     @Test("Decrypted plaintext without a sticky_key leaves the map")
     func lateDecryptionWithoutKey() async throws {
         let (writer, reader) = try makeStore()

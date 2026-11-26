@@ -1372,6 +1372,27 @@ public actor MatrixStoreWriter {
 
     /// Upserts a room's image pack, or deletes it when its content was
     /// cleared.
+    /// Store a slot fetched from the server for a room whose stored
+    /// state predates slot persistence. Only fills a missing row, so
+    /// state from sync always wins; empty content is ignored.
+    public func adoptRTCSlot(
+        roomId: RoomId, slotId: String, content: [String: AnyCodable]
+    ) throws {
+        guard !content.isEmpty else { return }
+        let key = "\(roomId.value)|\(slotId)"
+        guard try modelContext.fetch(
+            FetchDescriptor<SDRoomRTCSlot>(predicate: #Predicate { $0.key == key })
+        ).isEmpty else { return }
+        let row = SDRoomRTCSlot(
+            roomId: roomId.value, stateKey: slotId, content: try encoder.encode(content))
+        // Attach to an existing room only: adopting must not create rooms.
+        let id = roomId.value
+        row.room = try modelContext.fetch(
+            FetchDescriptor<SDRoom>(predicate: #Predicate { $0.roomId == id })).first
+        modelContext.insert(row)
+        try modelContext.save()
+    }
+
     /// `m.rtc.slot` (MSC4143). Spelled out here because MatrixRTC sits
     /// above the store.
     static let rtcSlotEventType = "m.rtc.slot"
