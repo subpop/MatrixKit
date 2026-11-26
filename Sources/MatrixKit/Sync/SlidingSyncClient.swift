@@ -252,13 +252,17 @@ public actor SlidingSyncClient {
     /// subscriptions. Internal for testability (no network involved).
     /// The typing (MSC4508) and account-data (MSC3959) extensions always
     /// ride along for v2 parity — latest-state semantics mean no cursor
-    /// hazards. E2EE/to-device
+    /// hazards. So does sticky events (MSC4480), mirroring the v3
+    /// `sticky` section that servers always send; a new connection
+    /// resends every unexpired sticky event, so no cursor is kept for
+    /// it. E2EE/to-device
     /// extensions ride along exactly when crypto hooks are installed:
     /// requesting to-device without a consumer would advance past
     /// messages the v3 loop would otherwise deliver.
     func makeRequest(timeoutMs: Int) -> SlidingSyncRequest {
         var extensions = SlidingSyncExtensions(
-            typing: TypingExtension(), accountData: AccountDataExtension())
+            typing: TypingExtension(), accountData: AccountDataExtension(),
+            stickyEvents: StickyEventsExtension())
         if cryptoHooks != nil {
             extensions.e2ee = E2EEExtension()
             extensions.toDevice = ToDeviceExtension(limit: 100, since: toDeviceSince)

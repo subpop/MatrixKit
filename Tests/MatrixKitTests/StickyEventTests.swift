@@ -116,6 +116,71 @@ struct StickyEventTests {
         #expect(sticky.sticky == StickyInfo(durationMs: 3_600_000))
     }
 
+    // MARK: - Sliding sync (MSC4480, unstable)
+
+    struct SlidingCase: Sendable, CustomTestStringConvertible {
+        var name: String
+        /// Top-level `rooms` map entries (raw JSON object body).
+        var rooms: String
+        /// `rooms` map of the sticky events extension (raw JSON).
+        var stickyRooms: String
+        /// Expected sticky event IDs per room ID.
+        var expected: [String: [String]]
+        var testDescription: String { name }
+    }
+
+    static let slidingCases: [SlidingCase] = [
+        SlidingCase(
+            name: "room only in the extension still gets a delta",
+            rooms: "",
+            stickyRooms: #""!r:x": {"events": [\#(wire)]}"#,
+            expected: ["!r:x": ["$s1"]]),
+        SlidingCase(
+            name: "sticky events merge into a room with a timeline",
+            rooms: #""!r:x": {"timeline": [{"event_id":"$t1","sender":"@a:x","type":"m.room.message","origin_server_ts":5,"content":{}}]}"#,
+            stickyRooms: #""!r:x": {"events": [\#(wire)]}"#,
+            expected: ["!r:x": ["$s1"]]),
+        SlidingCase(
+            name: "the same event in timeline and extension is surfaced in both",
+            rooms: #""!r:x": {"timeline": [\#(wire)]}"#,
+            stickyRooms: #""!r:x": {"events": [\#(wire)]}"#,
+            expected: ["!r:x": ["$s1"]]),
+        SlidingCase(
+            name: "a malformed event is skipped without dropping the rest",
+            rooms: "",
+            stickyRooms: #""!r:x": {"events": [{"type": "m.rtc.member"}, \#(wire)]}"#,
+            expected: ["!r:x": ["$s1"]]),
+        SlidingCase(
+            name: "rooms with a non-joined membership are ignored",
+            rooms: #""!r:x": {"membership": "leave"}"#,
+            stickyRooms: #""!r:x": {"events": [\#(wire)]}"#,
+            expected: [:]),
+        SlidingCase(
+            name: "an empty events list yields no delta",
+            rooms: "",
+            stickyRooms: #""!r:x": {"events": []}"#,
+            expected: [:]),
+    ]
+
+    @Test("Sliding sync sticky extension parses into JoinedRoomDelta.sticky",
+          arguments: slidingCases)
+    func slidingStickyEvents(_ c: SlidingCase) throws {
+        let json = #"""
+            {"pos": "7", "rooms": {\#(c.rooms)},
+             "extensions": {"\#(StickyEventsExtension.name)": {"rooms": {\#(c.stickyRooms)}}}}
+            """#
+        let response = try JSONDecoder().decode(SlidingSyncResponse.self, from: Data(json.utf8))
+        let delta = SlidingSyncResponseParser.parse(response)
+        let sticky = delta.joined.compactMapValues { room in
+            room.sticky.isEmpty ? nil : room.sticky.map(\.eventId.value)
+        }
+        #expect(Dictionary(uniqueKeysWithValues: sticky.map { ($0.key.value, $0.value) })
+            == c.expected)
+        if let event = delta.joined[RoomId(unchecked: "!r:x")]?.sticky.first {
+            #expect(event.stickyDurationRemainingMs == 258_113)
+        }
+    }
+
     // MARK: - Send
 
     @Test("sendEvent adds sticky_duration_ms only when requested", arguments: [
