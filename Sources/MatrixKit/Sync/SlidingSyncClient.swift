@@ -404,6 +404,14 @@ func applySyncCryptoHooks(_ hooks: SyncCryptoHooks?, to delta: SyncDelta) async 
             timeline.append(await decrypt(event, roomId) ?? event)
         }
         joined.timeline = timeline
+        // Sticky events (MSC4354) are usually encrypted; the ephemeral
+        // map keys on the decrypted type and `sticky_key`.
+        var sticky: [MessageEvent] = []
+        sticky.reserveCapacity(joined.sticky.count)
+        for event in joined.sticky {
+            sticky.append(await decrypt(event, roomId) ?? event)
+        }
+        joined.sticky = sticky
         delta.joined[roomId] = joined
     }
     return delta

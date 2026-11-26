@@ -431,13 +431,15 @@ public actor RoomCrypto {
     /// registered for self-decryption: the sender never receives its own
     /// `m.room_key`, so without this the sync echo of sent events would
     /// stay undecryptable. Pass the staged local-echo transaction ID so
-    /// sync confirms the echo instead of duplicating it.
+    /// sync confirms the echo instead of duplicating it. A
+    /// `stickyDurationMs` makes the event sticky (MSC4354).
     @discardableResult
     public func sendEncryptedContent(
         _ roomId: RoomId, _ content: any Encodable & Sendable,
         eventType: String = EventType.roomMessage.rawValue,
         deviceId: DeviceId? = nil,
-        transactionId: TransactionId = .random()
+        transactionId: TransactionId = .random(),
+        stickyDurationMs: Int? = nil
     ) async throws(MatrixError) -> EventId {
         var session = outboundSession(for: roomId)
         let inboundKey = "\(roomId.value)|\(session.id)"
@@ -529,9 +531,11 @@ public actor RoomCrypto {
         if let deviceId {
             content["device_id"] = .string(deviceId.value)
         }
+        // Stickiness is top-level PDU metadata, so it rides on the
+        // `m.room.encrypted` envelope rather than the ciphertext.
         let eventId = try await sender.sendEvent(
             roomId, eventType: Self.roomEncryptedType, content: content,
-            transactionId: transactionId)
+            transactionId: transactionId, stickyDurationMs: stickyDurationMs)
         await markPersistDirty()
         return eventId
     }
@@ -1218,7 +1222,7 @@ public actor RoomCrypto {
             type: type, eventId: event.eventId, sender: event.sender,
             roomId: event.roomId ?? roomId, stateKey: event.stateKey,
             originServerTs: event.originServerTs, content: content,
-            unsigned: event.unsigned)
+            unsigned: event.unsigned, sticky: event.sticky)
     }
 }
 
@@ -1258,7 +1262,8 @@ public protocol RoomEventSender: Actor {
         _ roomId: RoomId,
         eventType: String,
         content: any Encodable & Sendable,
-        transactionId: TransactionId
+        transactionId: TransactionId,
+        stickyDurationMs: Int?
     ) async throws(MatrixError) -> EventId
 }
 

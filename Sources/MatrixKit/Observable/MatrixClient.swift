@@ -1426,11 +1426,13 @@ public final class MatrixClient {
     /// staged local-echo transaction ID so sync confirms the echo.
     /// `eventType` is the inner event type recipients decrypt: a message
     /// unless the content is another kind of event, such as a poll.
+    /// A `stickyDurationMs` makes the event sticky (MSC4354).
     @discardableResult
     public func sendEncryptedContent(
         _ roomId: RoomId, _ content: any Encodable & Sendable,
         eventType: String = EventType.roomMessage.rawValue,
-        transactionId: TransactionId = .random()
+        transactionId: TransactionId = .random(),
+        stickyDurationMs: Int? = nil
     ) async throws -> EventId {
         let members = try await rooms.joinedMembers(roomId)
         let ownDevice = deviceId
@@ -1439,7 +1441,7 @@ public final class MatrixClient {
             excludingDevice: ownDevice)
         return try await roomCrypto.sendEncryptedContent(
             roomId, content, eventType: eventType, deviceId: ownDevice,
-            transactionId: transactionId)
+            transactionId: transactionId, stickyDurationMs: stickyDurationMs)
     }
 
     /// Choose which devices receive room keys: when sending, on

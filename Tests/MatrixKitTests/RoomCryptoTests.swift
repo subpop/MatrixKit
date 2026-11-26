@@ -99,6 +99,40 @@ struct RoomCryptoTests {
         #expect(decrypted?.sender == aliceUser)
     }
 
+    @Test("decryption keeps the top-level sticky object (MSC4354)")
+    func decryptKeepsSticky() async throws {
+        let (room, aliceUser, bobUser) = try roomFixture()
+        let (alice, bob, aliceSharer, aliceSender) = try wirePair()
+        await aliceSharer.setDevices([bobUser.value: ["BOB"]])
+        try await alice.shareRoomKey(roomId: room, users: [bobUser])
+        let shares = await aliceSharer.shares
+        await bob.receiveRoomKey(BasicEvent(
+            type: "m.room_key", sender: aliceUser,
+            content: shares[0].content))
+        _ = try await alice.sendEncryptedContent(room, MessageContent.markdown("sticky"))
+        let sent = await aliceSender.sent
+        let wire = MessageEvent(
+            type: sent[0].type, eventId: EventId(unchecked: "$e1"),
+            sender: aliceUser, roomId: room, originServerTs: 1,
+            content: sent[0].content,
+            unsigned: ["sticky_duration_remaining_ms": .int(1_000)],
+            sticky: StickyInfo(durationMs: 3_600_000))
+        let decrypted = await bob.decryptRoomEvent(wire, in: room)
+        #expect(decrypted?.sticky == StickyInfo(durationMs: 3_600_000))
+        #expect(decrypted?.stickyDurationRemainingMs == 1_000)
+    }
+
+    @Test("encrypted send forwards the sticky duration to the envelope")
+    func encryptedSendSticky() async throws {
+        let (room, _, _) = try roomFixture()
+        let (alice, _, _, sender) = try wirePair()
+        _ = try await alice.sendEncryptedContent(
+            room, ["sticky_key": AnyCodable.string("m1")], eventType: "m.rtc.member",
+            stickyDurationMs: 3_600_000)
+        _ = try await alice.sendEncryptedContent(room, MessageContent.markdown("plain"))
+        #expect(await sender.stickyDurations == [3_600_000, nil])
+    }
+
     @Test("sender decrypts its own sent events, in order")
     func selfDecrypt() async throws {
         let (room, aliceUser, _) = try roomFixture()
