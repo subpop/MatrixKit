@@ -635,6 +635,14 @@ public actor RoomCrypto {
             to: user, devices: devices)
     }
 
+    /// The validated origin of an inbound session, if known. Origins can
+    /// be learned after an event was decrypted (see
+    /// `scheduleAttribution`), so this may be newer than an event's
+    /// `encryptionInfo`.
+    public func sessionOrigin(roomId: RoomId, sessionId: String) -> SessionOrigin? {
+        origins["\(roomId.value)|\(sessionId)"]
+    }
+
     /// Current outbound session ID for a room, if one exists. Test seam
     /// for key-request flows (requests name the session they need).
     public func outboundSessionId(for roomId: RoomId) -> String? {
@@ -1239,7 +1247,18 @@ public actor RoomCrypto {
             type: type, eventId: event.eventId, sender: event.sender,
             roomId: event.roomId ?? roomId, stateKey: event.stateKey,
             originServerTs: event.originServerTs, content: content,
-            unsigned: event.unsigned, sticky: event.sticky)
+            unsigned: event.unsigned, sticky: event.sticky,
+            encryptionInfo: encryptionInfo(roomId: roomId, sessionId: sessionId))
+    }
+
+    /// The session's validated origin for a decrypted event. Keys are nil
+    /// while the origin is unknown (see `scheduleAttribution`).
+    private func encryptionInfo(roomId: RoomId, sessionId: String) -> EventEncryptionInfo {
+        let origin = origins["\(roomId.value)|\(sessionId)"]
+        return EventEncryptionInfo(
+            sessionId: sessionId, senderCurve25519: origin?.senderKey,
+            senderEd25519: origin?.claimedEd25519,
+            isForwarded: !(origin?.forwardingChain.isEmpty ?? true))
     }
 }
 

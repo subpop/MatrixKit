@@ -530,8 +530,11 @@ public struct MatrixStoreReader: Sendable {
         let entries = rows.compactMap { row -> StickyMapEntry? in
             guard
                 let stickyKey = row.stickyKey,
-                let event = try? decoder.decode(MessageEvent.self, from: row.event)
+                var event = try? decoder.decode(MessageEvent.self, from: row.event)
             else { return nil }
+            event.encryptionInfo = row.encryptionInfo.flatMap {
+                try? decoder.decode(EventEncryptionInfo.self, from: $0)
+            }
             return StickyMapEntry(
                 key: StickyMapKey(
                     roomId: roomId, sender: UserId(unchecked: row.sender),

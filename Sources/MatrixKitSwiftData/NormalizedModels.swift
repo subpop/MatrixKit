@@ -291,10 +291,13 @@ public final class SDStickyEvent {
     public var expiresAt: Date
     /// JSON-encoded `MessageEvent`, including `sticky` and `unsigned`.
     public var event: Data
+    /// JSON-encoded `EventEncryptionInfo` from decryption, which the
+    /// event JSON never carries. Nil for plaintext or pending rows.
+    public var encryptionInfo: Data?
 
     public init(
         eventId: String, roomId: String, sender: String, type: String,
-        stickyKey: String?, expiresAt: Date, event: Data
+        stickyKey: String?, expiresAt: Date, event: Data, encryptionInfo: Data? = nil
     ) {
         self.eventId = eventId
         self.roomId = roomId
@@ -303,6 +306,7 @@ public final class SDStickyEvent {
         self.stickyKey = stickyKey
         self.expiresAt = expiresAt
         self.event = event
+        self.encryptionInfo = encryptionInfo
     }
 }
 

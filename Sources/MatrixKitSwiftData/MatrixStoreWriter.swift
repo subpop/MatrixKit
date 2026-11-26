@@ -893,6 +893,7 @@ public actor MatrixStoreWriter {
         }
         let id = event.eventId.value
         let data = try encoder.encode(event)
+        let info = try event.encryptionInfo.map { try encoder.encode($0) }
         if let row = try modelContext.fetch(
             FetchDescriptor<SDStickyEvent>(predicate: #Predicate { $0.eventId == id })
         ).first {
@@ -903,11 +904,13 @@ public actor MatrixStoreWriter {
             row.stickyKey = stickyKey
             row.expiresAt = expiresAt
             row.event = data
+            row.encryptionInfo = info
             return
         }
         modelContext.insert(SDStickyEvent(
             eventId: id, roomId: roomId, sender: event.sender.value,
-            type: event.type, stickyKey: stickyKey, expiresAt: expiresAt, event: data))
+            type: event.type, stickyKey: stickyKey, expiresAt: expiresAt, event: data,
+            encryptionInfo: info))
     }
 
     /// Fold a late decryption into a pending sticky row, keeping the
@@ -932,6 +935,7 @@ public actor MatrixStoreWriter {
         row.type = decrypted.type
         row.stickyKey = stickyKey
         row.event = try encoder.encode(stored)
+        row.encryptionInfo = try decrypted.encryptionInfo.map { try encoder.encode($0) }
     }
 
     /// Drop sticky events whose stickiness ended by `now` and save.

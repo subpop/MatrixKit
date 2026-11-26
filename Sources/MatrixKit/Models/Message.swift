@@ -454,6 +454,9 @@ public struct MessageEvent: Hashable, Sendable, Codable {
     /// Top-level `sticky` object (MSC4354), present on sticky events.
     /// Not protected from redaction: a redacted event loses it.
     public var sticky: StickyInfo?
+    /// How the event was encrypted, set locally by decryption. Never
+    /// encoded or decoded, so the wire and stored JSON are unchanged.
+    public var encryptionInfo: EventEncryptionInfo? = nil
 
     public init(
         type: String,
@@ -465,7 +468,8 @@ public struct MessageEvent: Hashable, Sendable, Codable {
         originServerTs: Int,
         content: [String: AnyCodable],
         unsigned: [String: AnyCodable]? = nil,
-        sticky: StickyInfo? = nil
+        sticky: StickyInfo? = nil,
+        encryptionInfo: EventEncryptionInfo? = nil
     ) {
         self.type = type
         self.eventId = eventId
@@ -477,6 +481,7 @@ public struct MessageEvent: Hashable, Sendable, Codable {
         self.content = content
         self.unsigned = unsigned
         self.sticky = sticky
+        self.encryptionInfo = encryptionInfo
     }
 
     private enum CodingKeys: String, CodingKey {

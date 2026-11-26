@@ -157,6 +157,27 @@ struct StickyStoreTests {
         #expect(try winners(reader) == ["$a"])
     }
 
+    @Test("Encryption info persists with the entry, including after late decryption")
+    func encryptionInfoPersists() async throws {
+        let (writer, reader) = try makeStore()
+        let info = EventEncryptionInfo(
+            sessionId: "s1", senderCurve25519: "CURVE", senderEd25519: "ED",
+            isForwarded: false)
+        var direct = stickyEvent("a")
+        direct.encryptionInfo = info
+        let pending = stickyEvent("b", sender: "@bob:x", type: "m.room.encrypted", stickyKey: nil)
+        try await writer.apply(delta(sticky: [direct, pending]))
+        var decrypted = MessageEvent(
+            type: "m.rtc.member", eventId: EventId(unchecked: "$b"),
+            sender: UserId(unchecked: "@bob:x"), originServerTs: 1_700_000_000_000,
+            content: ["sticky_key": .string("member1")])
+        decrypted.encryptionInfo = info
+        try await writer.replaceEvent(decrypted, roomId: Self.room)
+        let entries = try reader.stickyMap(roomId: Self.room, type: "m.rtc.member")
+        #expect(entries.map(\.event.eventId.value) == ["$a", "$b"])
+        #expect(entries.allSatisfy { $0.event.encryptionInfo == info })
+    }
+
     @Test("Decrypted plaintext without a sticky_key leaves the map")
     func lateDecryptionWithoutKey() async throws {
         let (writer, reader) = try makeStore()

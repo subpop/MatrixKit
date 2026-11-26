@@ -1447,6 +1447,26 @@ public final class MatrixClient {
             transactionId: transactionId, stickyDurationMs: stickyDurationMs)
     }
 
+    /// The published device that encrypted a decrypted room event in
+    /// `roomId`, with its cross-signing status (MSC4153). Uses the
+    /// session's current validated origin, falling back to the event's
+    /// `encryptionInfo`. Nil for plaintext events, sessions of unknown
+    /// origin, or when the sender publishes no matching self-signed
+    /// device; such events are unauthenticated. Queries the sender's keys.
+    public func senderDevice(
+        of event: MessageEvent, in roomId: RoomId
+    ) async throws -> SenderDevice? {
+        guard let info = event.encryptionInfo else { return nil }
+        let origin = await roomCrypto.sessionOrigin(
+            roomId: event.roomId ?? roomId, sessionId: info.sessionId)
+        guard let curve25519 = origin?.senderKey ?? info.senderCurve25519 else {
+            return nil
+        }
+        return try await olm.senderDevice(
+            of: event.sender, curve25519: curve25519,
+            ed25519: origin?.claimedEd25519 ?? info.senderEd25519)
+    }
+
     /// Schedule encrypted content as a delayed event (MSC4140): share the
     /// room's Megolm session as `sendEncryptedContent` does, encrypt now,
     /// and have the server send the `m.room.encrypted` envelope after
