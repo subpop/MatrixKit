@@ -1275,6 +1275,10 @@ public actor MatrixStoreWriter {
                     stateKey: packKey, content: event.content, room: room)
                 continue
             }
+            if event.type == Self.rtcSlotEventType, let slotId = event.stateKey {
+                try applyRTCSlot(slotId: slotId, content: event.content, room: room)
+                continue
+            }
             switch EventType(rawValue: event.type) {
             case .roomMember:
                 let data = try encoder.encode(event.content)
@@ -1368,6 +1372,32 @@ public actor MatrixStoreWriter {
 
     /// Upserts a room's image pack, or deletes it when its content was
     /// cleared.
+    /// `m.rtc.slot` (MSC4143). Spelled out here because MatrixRTC sits
+    /// above the store.
+    static let rtcSlotEventType = "m.rtc.slot"
+
+    /// Store or clear one slot. Empty (redacted or cleared) content
+    /// removes the row: an absent slot is closed.
+    private func applyRTCSlot(
+        slotId: String, content: [String: AnyCodable], room: SDRoom
+    ) throws {
+        let key = "\(room.roomId)|\(slotId)"
+        let existing = try modelContext.fetch(
+            FetchDescriptor<SDRoomRTCSlot>(predicate: #Predicate { $0.key == key })).first
+        if content.isEmpty {
+            if let existing { modelContext.delete(existing) }
+            return
+        }
+        let data = try encoder.encode(content)
+        if let existing {
+            existing.content = data
+        } else {
+            let row = SDRoomRTCSlot(roomId: room.roomId, stateKey: slotId, content: data)
+            row.room = room
+            modelContext.insert(row)
+        }
+    }
+
     private func applyImagePack(
         stateKey: String, content: [String: AnyCodable], room: SDRoom
     ) throws {

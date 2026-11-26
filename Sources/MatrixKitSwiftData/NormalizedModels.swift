@@ -364,6 +364,30 @@ public final class SDRoomImagePack {
     }
 }
 
+/// An `m.rtc.slot` state event (MSC4143), one row per room and slot ID.
+///
+/// Like image packs, slots live in their own rows because the sync
+/// `state` section is not retained as event rows. Content is stored raw;
+/// MatrixRTC decides what makes a slot open.
+@Model
+public final class SDRoomRTCSlot {
+    /// `"\(roomId)|\(stateKey)"`.
+    @Attribute(.unique) public var key: String
+    public var roomId: String
+    public var stateKey: String
+    /// JSON-encoded state content.
+    public var content: Data
+
+    public var room: SDRoom?
+
+    public init(roomId: String, stateKey: String, content: Data) {
+        self.key = "\(roomId)|\(stateKey)"
+        self.roomId = roomId
+        self.stateKey = stateKey
+        self.content = content
+    }
+}
+
 /// Top-level account-data entry (one row per type, JSON content).
 @Model
 public final class SDAccountData {

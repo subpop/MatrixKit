@@ -21,7 +21,8 @@ public actor SlidingSyncClient {
         "/_matrix/client/unstable/org.matrix.simplified_msc3575/sync"
 
     /// Default sliding window: first 20 rooms with name/avatar/topic/
-    /// encryption/space-graph/image-pack state and 10 timeline events each.
+    /// encryption/space-graph/image-pack/MatrixRTC-slot state and 10
+    /// timeline events each.
     /// Nonisolated so any context can pass it to `start`.
     public static var defaultLists: [String: SlidingSyncList] {
         [
@@ -32,6 +33,7 @@ public actor SlidingSyncClient {
                     ["m.room.topic", ""], ["m.room.encryption", ""],
                     ["m.space.child", "*"], ["m.space.parent", "*"],
                     [ImagePack.roomEventType, "*"],
+                    ["m.rtc.slot", "*"],
                 ],
                 timelineLimit: 10)
         ]

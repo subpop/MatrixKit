@@ -511,6 +511,23 @@ public struct MatrixStoreReader: Sendable {
         return try JSONDecoder().decode([String: AnyCodable].self, from: data)
     }
 
+    /// Stored `m.rtc.slot` state content in `roomId`, keyed by slot ID
+    /// (MSC4143). Interpretation is left to MatrixRTC.
+    public func rtcSlotContents(roomId: RoomId) throws -> [String: [String: AnyCodable]] {
+        let context = ModelContext(modelContainer)
+        let id = roomId.value
+        let rows = try context.fetch(FetchDescriptor<SDRoomRTCSlot>(
+            predicate: #Predicate { $0.roomId == id }))
+        let decoder = JSONDecoder()
+        var result: [String: [String: AnyCodable]] = [:]
+        for row in rows {
+            if let content = try? decoder.decode([String: AnyCodable].self, from: row.content) {
+                result[row.stateKey] = content
+            }
+        }
+        return result
+    }
+
     /// The MSC4354 ephemeral map for `type` in `roomId` at `now`: the
     /// winning sticky event per `(sender, sticky_key)`, sorted by sender
     /// then sticky key. Entries expire on their own; consumers that

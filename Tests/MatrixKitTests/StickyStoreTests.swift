@@ -178,6 +178,31 @@ struct StickyStoreTests {
         #expect(entries.allSatisfy { $0.event.encryptionInfo == info })
     }
 
+    @Test("m.rtc.slot state is stored per slot ID and cleared by empty content")
+    func rtcSlots() async throws {
+        let (writer, reader) = try makeStore()
+        func slotEvent(_ id: String, key: String, content: [String: AnyCodable]) -> MessageEvent {
+            MessageEvent(
+                type: "m.rtc.slot", eventId: EventId(unchecked: "$\(id)"),
+                sender: UserId(unchecked: "@admin:x"), stateKey: key,
+                originServerTs: 1, content: content)
+        }
+        let open: [String: AnyCodable] = [
+            "status": .string("open"), "application": .object(["type": .string("m.call")]),
+        ]
+        try await writer.apply(SyncDelta(
+            nextBatch: BatchToken("s1"),
+            joined: [Self.room: JoinedRoomDelta(state: [
+                slotEvent("s1", key: "m.call#room", content: open),
+                slotEvent("s2", key: "m.call#other", content: open),
+            ])]))
+        #expect(try reader.rtcSlotContents(roomId: Self.room)["m.call#room"] == open)
+        #expect(try reader.rtcSlotContents(roomId: Self.room).count == 2)
+        // Timeline-embedded state folds too; empty content removes the slot.
+        try await writer.apply(delta(timeline: [slotEvent("s3", key: "m.call#other", content: [:])]))
+        #expect(try reader.rtcSlotContents(roomId: Self.room).keys.sorted() == ["m.call#room"])
+    }
+
     @Test("Decrypted plaintext without a sticky_key leaves the map")
     func lateDecryptionWithoutKey() async throws {
         let (writer, reader) = try makeStore()
