@@ -1469,13 +1469,23 @@ public final class MatrixClient {
         of event: MessageEvent, in roomId: RoomId
     ) async throws -> SenderDevice? {
         guard let info = event.encryptionInfo else { return nil }
-        let origin = await roomCrypto.sessionOrigin(
-            roomId: event.roomId ?? roomId, sessionId: info.sessionId)
+        return try await senderDevice(
+            sender: event.sender, encryptionInfo: info, in: event.roomId ?? roomId)
+    }
+
+    /// The published device behind `encryptionInfo` for an event `sender`
+    /// sent in `roomId`; see `senderDevice(of:in:)`. For callers that
+    /// keep the encryption info rather than the event, such as resolved
+    /// MatrixRTC members.
+    public func senderDevice(
+        sender: UserId, encryptionInfo info: EventEncryptionInfo, in roomId: RoomId
+    ) async throws -> SenderDevice? {
+        let origin = await roomCrypto.sessionOrigin(roomId: roomId, sessionId: info.sessionId)
         guard let curve25519 = origin?.senderKey ?? info.senderCurve25519 else {
             return nil
         }
         return try await olm.senderDevice(
-            of: event.sender, curve25519: curve25519,
+            of: sender, curve25519: curve25519,
             ed25519: origin?.claimedEd25519 ?? info.senderEd25519)
     }
 
