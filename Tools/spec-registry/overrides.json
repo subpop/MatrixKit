@@ -107,6 +107,18 @@
       "pathTemplate": "/_matrix/client/v1/delayed_events/{delayId}",
       "requiresAuth": true,
       "sourceFile": "MSC4140 (harness)"
+    },
+    {
+      "method": "POST",
+      "pathTemplate": "/_matrix/client/v1/rtc/livekit/get_token",
+      "requiresAuth": true,
+      "sourceFile": "MSC4195 (harness)"
+    },
+    {
+      "method": "POST",
+      "pathTemplate": "/_matrix/client/v1/rtc/livekit/delegate_delayed_leave",
+      "requiresAuth": true,
+      "sourceFile": "MSC4195 (harness)"
     }
   ]
 }

@@ -19,6 +19,7 @@ struct RTCSlotMembershipTests {
             case action(DelayedEventsClient.Action)
         }
         var calls: [Call] = []
+        var scheduled = 0
         var failSends = false
         var actionError: MatrixError?
 
@@ -47,7 +48,8 @@ struct RTCSlotMembershipTests {
         ) -> String {
             let (membership, _, code) = Self.summary(content)
             calls.append(.schedule(membership: membership, code: code, encrypted: encrypted, delayMs: delayMs))
-            return "d1"
+            scheduled += 1
+            return "d\(scheduled)"
         }
 
         func performDelayedAction(_ action: DelayedEventsClient.Action, delayId: String) throws {
@@ -68,12 +70,13 @@ struct RTCSlotMembershipTests {
 
     private func membership(
         _ transport: RecordingTransport, encrypted: Bool = true, clock: TestClock = TestClock(),
+        delegation: RTCSlotMembership.Delegation? = nil,
         sleep: @escaping RTCSlotMembership.Sleeper = noLoops
     ) -> RTCSlotMembership {
         RTCSlotMembership(
             transport: transport, roomId: Self.room, slotId: CallApplication.slotId,
             application: CallApplication(intent: .audio).application, transports: nil,
-            encrypted: encrypted, sleep: sleep, now: { clock.now })
+            encrypted: encrypted, delegation: delegation, sleep: sleep, now: { clock.now })
     }
 
     // MARK: - Join
@@ -273,6 +276,57 @@ struct RTCSlotMembershipTests {
         try await subject.leave()
         #expect(intervals.withLock { $0 }.contains(.seconds(8)))
         #expect(intervals.withLock { $0 }.contains(.seconds(50 * 60)))
+    }
+
+    // MARK: - Delegation (MSC4195)
+
+    @Test("A delegated leave uses the long delay and skips client restarts")
+    func delegated() async throws {
+        let transport = RecordingTransport()
+        let delegated = Mutex<[String]>([])
+        let intervals = Mutex<[Duration]>([])
+        let subject = membership(
+            transport,
+            delegation: .init { memberId, delayId in
+                delegated.withLock { $0.append("\(memberId)|\(delayId)") }
+            },
+            sleep: { interval in
+                intervals.withLock { $0.append(interval) }
+                throw CancellationError()
+            })
+        try await subject.join()
+        let memberId = await subject.member.memberId
+        #expect(await transport.calls == [
+            .schedule(membership: "leave", code: "delayed_leave", encrypted: true, delayMs: 3_600_000),
+            .send(membership: "join", memberId: memberId, code: nil, encrypted: true),
+        ])
+        #expect(delegated.withLock { $0 } == ["\(memberId)|d1"])
+        #expect(await subject.isDelegated)
+        // Only the refresh timer runs; the homeserver restarts the leave.
+        await waitUntil("refresh timer started") { !intervals.withLock { $0 }.isEmpty }
+        #expect(intervals.withLock { $0 } == [.seconds(50 * 60)])
+    }
+
+    @Test("A refused delegation falls back to a short client-restarted leave")
+    func delegationFallback() async throws {
+        let transport = RecordingTransport()
+        let subject = membership(transport, delegation: .init { _, _ in
+            throw MatrixError.serverError(code: "M_INVALID_PARAM", message: "", retryAfter: nil)
+        })
+        try await subject.join()
+        #expect(Array(await transport.calls.suffix(2)) == [
+            .schedule(membership: "leave", code: "delayed_leave", encrypted: true, delayMs: 20_000),
+            .action(.cancel),
+        ])
+        #expect(await subject.leaveDelayId == "d2")
+        #expect(await !subject.isDelegated)
+    }
+
+    @Test("The delegated delay is capped by the server maximum", arguments: [
+        (Int?.none, 3_600_000), (Int?.some(86_400_000), 3_600_000), (Int?.some(600_000), 600_000),
+    ])
+    func delegatedDelayCap(_ maxDelayMs: Int?, _ expected: Int) {
+        #expect(RTCSlotMembership.Delegation.cappedDelay(maxDelayMs: maxDelayMs) == expected)
     }
 
     @Test("Timing respects the server's maximum delay", arguments: [

@@ -1019,6 +1019,61 @@ public actor HarnessWorld {
         return .json(body)
     }
 
+    // MARK: - LiveKit transport (MSC4195, stable)
+
+    /// Stable `transports` entries for `GET /v1/rtc/transports`. Nil keeps
+    /// the legacy `rtc_transports` response the MSC3401 suites expect.
+    private var stableRTCTransports: [[String: AnyCodable]]?
+    private var liveKitTokenRequests: [[String: AnyCodable]] = []
+    private var liveKitDelegations: [[String: AnyCodable]] = []
+    /// When set, delegation requests fail with this errcode (HTTP 400).
+    private var delegationError: String?
+
+    public func setStableRTCTransports(_ transports: [[String: AnyCodable]]) {
+        stableRTCTransports = transports
+    }
+
+    public func setDelegationError(_ errcode: String?) {
+        delegationError = errcode
+    }
+
+    public func recordedLiveKitTokenRequests() -> [[String: AnyCodable]] { liveKitTokenRequests }
+    public func recordedLiveKitDelegations() -> [[String: AnyCodable]] { liveKitDelegations }
+
+    /// The stable transports response, or nil for the legacy one.
+    public func stableTransportsResponse() -> HarnessResponse? {
+        stableRTCTransports.map { .json(["transports": AnyCodable.array($0.map(AnyCodable.object))]) }
+    }
+
+    public func liveKitToken(request: HarnessRequest) -> HarnessResponse {
+        guard let body = try? request.decodeBody([String: AnyCodable].self),
+            body["url"]?.stringValue != nil, body["room_id"]?.stringValue != nil,
+            body["slot_id"]?.stringValue != nil, body["member_id"]?.stringValue != nil
+        else {
+            return .matrixError(code: "M_BAD_JSON", message: "Missing token fields", status: 400)
+        }
+        liveKitTokenRequests.append(body)
+        return .raw(#"{"jwt":"livekit-jwt-\#(liveKitTokenRequests.count)"}"#)
+    }
+
+    public func liveKitDelegate(request: HarnessRequest) -> HarnessResponse {
+        guard let body = try? request.decodeBody([String: AnyCodable].self),
+            body["url"]?.stringValue != nil, body["room_id"]?.stringValue != nil,
+            body["slot_id"]?.stringValue != nil, body["member_id"]?.stringValue != nil,
+            let delayId = body["delay_id"]?.stringValue
+        else {
+            return .matrixError(code: "M_BAD_JSON", message: "Missing delegation fields", status: 400)
+        }
+        if let delegationError {
+            return .matrixError(code: delegationError, message: "Delegation refused", status: 400)
+        }
+        guard stableDelayed[delayId]?.outcome == nil, stableDelayed[delayId] != nil else {
+            return .matrixError(code: "M_INVALID_PARAM", message: "Unknown delay_id", status: 400)
+        }
+        liveKitDelegations.append(body)
+        return .json(EmptyResponse())
+    }
+
     public func sfuToken() -> HarnessResponse {
         .raw(#"{"url": "wss://livekit.test", "jwt": "livekit-jwt"}"#)
     }

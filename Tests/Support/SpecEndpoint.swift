@@ -139,6 +139,8 @@ public enum SpecRegistry {
         SpecEndpoint(method: "POST", pathTemplate: "/_matrix/client/v1/appservice/{appserviceId}/ping", requiresAuth: false, sourceFile: "appservice_ping.yaml"),
         SpecEndpoint(method: "POST", pathTemplate: "/_matrix/client/v1/delayed_events/{delayId}/{action}", requiresAuth: true, sourceFile: "MSC4140 (harness)"),
         SpecEndpoint(method: "POST", pathTemplate: "/_matrix/client/v1/login/get_token", requiresAuth: true, sourceFile: "login_token.yaml"),
+        SpecEndpoint(method: "POST", pathTemplate: "/_matrix/client/v1/rtc/livekit/delegate_delayed_leave", requiresAuth: true, sourceFile: "MSC4195 (harness)"),
+        SpecEndpoint(method: "POST", pathTemplate: "/_matrix/client/v1/rtc/livekit/get_token", requiresAuth: true, sourceFile: "MSC4195 (harness)"),
         SpecEndpoint(method: "POST", pathTemplate: "/_matrix/client/v3/account/3pid", requiresAuth: true, sourceFile: "administrative_contact.yaml"),
         SpecEndpoint(method: "POST", pathTemplate: "/_matrix/client/v3/account/3pid/add", requiresAuth: true, sourceFile: "administrative_contact.yaml"),
         SpecEndpoint(method: "POST", pathTemplate: "/_matrix/client/v3/account/3pid/bind", requiresAuth: true, sourceFile: "administrative_contact.yaml"),

@@ -636,7 +636,12 @@ private func dispatchRooms(_ request: HarnessRequest, world: HarnessWorld) async
     case "POST" where path == "/_matrix/media/v3/upload":
         return await world.mediaUpload(request: request)
     case "GET" where path == "/_matrix/client/v1/rtc/transports":
+        if let stable = await world.stableTransportsResponse() { return stable }
         return await world.rtcTransports(baseURL: await world.baseURL())
+    case "POST" where path == "/_matrix/client/v1/rtc/livekit/get_token":
+        return await world.liveKitToken(request: request)
+    case "POST" where path == "/_matrix/client/v1/rtc/livekit/delegate_delayed_leave":
+        return await world.liveKitDelegate(request: request)
     case "GET" where path == "/_matrix/client/unstable/org.matrix.msc4143/rtc/transports":
         return await world.rtcTransports(baseURL: await world.baseURL())
     case "POST" where path == "/sfu/get":

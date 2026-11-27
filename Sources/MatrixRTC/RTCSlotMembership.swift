@@ -116,6 +116,31 @@ public actor RTCSlotMembership {
         }
     }
 
+    /// Hands the delayed leave to the homeserver (MSC4195 delegated
+    /// delayed leaves), which restarts it while our participant is
+    /// connected to its SFU. Only for local SFUs.
+    public struct Delegation: Sendable {
+        /// Delay of the delegated leave; MSC4195 asks for at least an
+        /// hour so the server need not restart it often.
+        public var delayMs: Int
+        /// Delegate the scheduled leave (`delay_id`) for `memberId`.
+        public var delegate: @Sendable (_ memberId: String, _ delayId: String) async throws -> Void
+
+        public init(
+            delayMs: Int = 3_600_000,
+            delegate: @escaping @Sendable (_ memberId: String, _ delayId: String) async throws -> Void
+        ) {
+            self.delayMs = delayMs
+            self.delegate = delegate
+        }
+
+        /// The default delay, capped by `m.delayed_events.max_delay_ms`.
+        public static func cappedDelay(maxDelayMs: Int?) -> Int {
+            guard let maxDelayMs, maxDelayMs > 0 else { return 3_600_000 }
+            return min(3_600_000, maxDelayMs)
+        }
+    }
+
     public enum State: Hashable, Sendable {
         case idle
         case joined
@@ -129,11 +154,14 @@ public actor RTCSlotMembership {
     private let roomId: RoomId
     private let encrypted: Bool
     private let timing: Timing
+    private let delegation: Delegation?
     private let sleep: Sleeper
     private let now: Clock
     public private(set) var member: RTCMember
     public private(set) var state: State = .idle
     public private(set) var leaveDelayId: String?
+    /// Whether the homeserver accepted the delayed leave for delegation.
+    public private(set) var isDelegated = false
     private var lastSend: ContinuousClock.Instant?
     /// Last time the server confirmed the delayed leave was pushed back.
     private var lastRestart: Date?
@@ -146,10 +174,13 @@ public actor RTCSlotMembership {
     /// - Parameters:
     ///   - encrypted: whether the room is encrypted; member events are
     ///     then Megolm-encrypted, as MSC4143 requires.
+    ///   - delegation: when publishing on a local LiveKit SFU, hand the
+    ///     delayed leave to the homeserver; on failure the client keeps
+    ///     restarting a short delayed leave itself.
     public init(
         transport: any RTCMembershipTransport, roomId: RoomId, slotId: String,
         application: RTCApplication, transports: RTCTransports?, encrypted: Bool,
-        timing: Timing = Timing(),
+        timing: Timing = Timing(), delegation: Delegation? = nil,
         sleep: @escaping Sleeper = { try await Task.sleep(for: $0) },
         now: @escaping Clock = { Date() }
     ) {
@@ -157,6 +188,7 @@ public actor RTCSlotMembership {
         self.roomId = roomId
         self.encrypted = encrypted
         self.timing = timing
+        self.delegation = delegation
         self.sleep = sleep
         self.now = now
         self.member = .join(slotId: slotId, application: application, transports: transports)
@@ -172,14 +204,14 @@ public actor RTCSlotMembership {
     // MARK: - Join, update, leave
 
     /// Schedule the delayed leave, then send the join, then keep both
-    /// alive. If the join fails, the delayed leave is cancelled.
+    /// alive. If the join fails, the delayed leave is cancelled. With a
+    /// delegation, the leave is scheduled with the long delegated delay
+    /// and handed to the homeserver after the join; if the homeserver
+    /// declines, a short client-restarted leave replaces it.
     public func join() async throws {
         guard state == .idle else { return }
-        let delayedLeave = member.leaving(
-            reason: RTCLeaveReason(code: RTCLeaveReason.Code.delayedLeave))
-        leaveDelayId = try await transport.scheduleMemberEvent(
-            roomId: roomId, content: delayedLeave.content, encrypted: encrypted,
-            delayMs: timing.leaveDelayMs, stickyDurationMs: timing.stickyDurationMs)
+        leaveDelayId = try await scheduleDelayedLeave(
+            delayMs: delegation?.delayMs ?? timing.leaveDelayMs)
         lastRestart = now()
         do {
             try await sendMember(member)
@@ -192,8 +224,36 @@ public actor RTCSlotMembership {
             throw error
         }
         state = .joined
+        if let delegation, let delayId = leaveDelayId {
+            await delegateOrFallBack(delegation, delayId: delayId)
+        }
         emit(.joined(memberId: member.memberId))
         startKeepAlive()
+    }
+
+    private func scheduleDelayedLeave(delayMs: Int) async throws -> String {
+        let delayedLeave = member.leaving(
+            reason: RTCLeaveReason(code: RTCLeaveReason.Code.delayedLeave))
+        return try await transport.scheduleMemberEvent(
+            roomId: roomId, content: delayedLeave.content, encrypted: encrypted,
+            delayMs: delayMs, stickyDurationMs: timing.stickyDurationMs)
+    }
+
+    /// Delegate the long delayed leave, or replace it with a short one
+    /// the client restarts. If even that cannot be scheduled, the long
+    /// leave stays as a last resort.
+    private func delegateOrFallBack(_ delegation: Delegation, delayId: String) async {
+        do {
+            try await delegation.delegate(member.memberId, delayId)
+            isDelegated = true
+            return
+        } catch {}
+        guard let shortId = try? await scheduleDelayedLeave(delayMs: timing.leaveDelayMs) else {
+            return
+        }
+        try? await transport.performDelayedAction(.cancel, delayId: delayId)
+        leaveDelayId = shortId
+        lastRestart = now()
     }
 
     /// Re-send the membership with new application settings (e.g. a
@@ -289,7 +349,8 @@ public actor RTCSlotMembership {
     }
 
     private func startKeepAlive() {
-        if leaveDelayId != nil {
+        // A delegated leave is restarted by the homeserver.
+        if leaveDelayId != nil, !isDelegated {
             let interval = timing.restartInterval
             let sleep = self.sleep
             restartTask = Task { [weak self] in
