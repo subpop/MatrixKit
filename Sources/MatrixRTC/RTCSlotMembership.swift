@@ -251,10 +251,11 @@ public actor RTCSlotMembership {
 
     // MARK: - Keep-alive
 
-    /// Restart the delayed leave once. Failures are retried at the next
-    /// restart, but once no restart has succeeded for longer than the
-    /// leave delay, the server has sent the leave: the membership is
-    /// gone. Not-found means the same immediately.
+    /// Restart the delayed leave once. Not-found, or a conflict (MSC4140's
+    /// HTTP 409: already sent or cancelled), means the membership is gone
+    /// now. Other failures are retried at the next restart, but once no
+    /// restart has succeeded for longer than the leave delay, the server
+    /// has sent the leave regardless.
     func restartDelayedLeave() async {
         guard state == .joined, let leaveDelayId else { return }
         do {
@@ -262,6 +263,8 @@ public actor RTCSlotMembership {
             lastRestart = now()
         } catch MatrixError.serverError(code: "M_NOT_FOUND", _, _) {
             lose(reason: "Delayed leave no longer scheduled")
+        } catch MatrixError.conflict {
+            lose(reason: "Delayed leave already sent or cancelled")
         } catch {
             let delay = TimeInterval(timing.leaveDelayMs) / 1000
             if let lastRestart, now().timeIntervalSince(lastRestart) >= delay {

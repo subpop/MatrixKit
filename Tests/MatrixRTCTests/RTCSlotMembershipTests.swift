@@ -197,6 +197,22 @@ struct RTCSlotMembershipTests {
         #expect(await subject.state == .ended)
     }
 
+    @Test("A conflict on restart (already sent or cancelled) means the membership is lost")
+    func restartConflict() async throws {
+        let transport = RecordingTransport()
+        let subject = membership(transport)
+        let events = await subject.events()
+        try await subject.join()
+        await transport.setActionError(.conflict(code: nil, message: nil))
+        await subject.restartDelayedLeave()
+        #expect(await subject.state == .ended)
+        var received: [RTCMembershipEvent] = []
+        for await event in events { received.append(event) }
+        let memberId = await subject.member.memberId
+        #expect(received.last == .lost(
+            memberId: memberId, reason: "Delayed leave already sent or cancelled"))
+    }
+
     @Test("Restart failures are tolerated until the leave delay passes")
     func restartWindow() async throws {
         let transport = RecordingTransport()

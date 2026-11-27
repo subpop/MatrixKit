@@ -28,6 +28,7 @@ struct DelayedEventsComplianceTests {
             switch error {
             case .serverError(let code, _, _): return code
             case .rateLimited: return "M_LIMIT_EXCEEDED"
+            case .conflict: return "HTTP 409"
             default: return "\(error)"
             }
         } catch {
@@ -144,10 +145,13 @@ struct DelayedEventsComplianceTests {
         ActionCase(name: "send is idempotent", first: .send, second: .send, errcode: nil),
         ActionCase(
             name: "restart after cancel conflicts", first: .cancel, second: .restart,
-            errcode: "M_UNKNOWN"),
+            errcode: "HTTP 409"),
         ActionCase(
             name: "cancel after send conflicts", first: .send, second: .cancel,
-            errcode: "M_UNKNOWN"),
+            errcode: "HTTP 409"),
+        ActionCase(
+            name: "send after cancel conflicts", first: .cancel, second: .send,
+            errcode: "HTTP 409"),
     ]
 
     @Test("Repeated and conflicting actions follow MSC4140", arguments: actionCases)

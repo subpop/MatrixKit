@@ -736,6 +736,9 @@ public actor MatrixTransport {
         )
         // A proxy in front of the homeserver (e.g. Cloudflare) rejects
         // oversized bodies with a bare 413 and an HTML page.
+        if status == 409 {
+            return .conflict(code: nil, message: nil)
+        }
         if status == 413 {
             return .serverError(
                 code: "M_TOO_LARGE",
@@ -845,6 +848,8 @@ public actor MatrixTransport {
         switch (status, body.errcode) {
         case (429, _):
             return .rateLimited(retryAfter: retryAfter)
+        case (409, _):
+            return .conflict(code: body.errcode, message: body.error)
         case (401, "M_UNKNOWN_TOKEN"), (403, "M_UNKNOWN_TOKEN"):
             return .unknownToken(softLogout: body.softLogout)
         default:
