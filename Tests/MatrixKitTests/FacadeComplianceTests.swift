@@ -1153,6 +1153,26 @@ struct FacadeComplianceTests {
         }
     }
 
+    @Test("Refreshing server versions adopts new flags and survives failures")
+    @MainActor
+    func refreshServerVersions() async throws {
+        try await withHarness { harness in
+            let client = await client(harness)
+            #expect(client.serverVersions?.hasUnstableFeature("org.matrix.msc4143.stable") != true)
+            await harness.setOverride(
+                method: "GET", path: "/_matrix/client/versions",
+                response: .raw(#"{"versions":["v1.19"],"unstable_features":{"org.matrix.msc4143.stable":true}}"#))
+            let refreshed = await client.refreshServerVersions()
+            #expect(refreshed?.hasUnstableFeature("org.matrix.msc4143.stable") == true)
+            #expect(client.serverVersions == refreshed)
+            await harness.setOverride(
+                method: "GET", path: "/_matrix/client/versions",
+                response: .raw(#"{"errcode":"M_UNKNOWN","error":"down"}"#, status: 500))
+            #expect(await client.refreshServerVersions() == refreshed)
+            try? await client.transport.shutdown()
+        }
+    }
+
     @Test("Encrypted send shares and delivers ciphertext")
     @MainActor
     func encryptedSend() async throws {

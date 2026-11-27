@@ -210,6 +210,18 @@ public final class MatrixClient {
         return serverVersions.hasUnstableFeature(UnstableFeature.simplifiedSlidingSync)
     }
 
+    /// Refetch `GET /versions` and adopt the result, so features a server
+    /// enables while the app runs (new `unstable_features`, a new spec
+    /// version) are seen without restoring the session. Keeps the previous
+    /// value when the fetch fails. Returns the current value.
+    @discardableResult
+    public func refreshServerVersions() async -> ServerVersions? {
+        if let fresh = await Self.fetchServerVersions(transport: transport, session: session) {
+            serverVersions = fresh
+        }
+        return serverVersions
+    }
+
     /// Fetch `GET /versions` best-effort (nil on any failure). Callers use
     /// the authenticated session so per-user unstable features are included.
     private static func fetchServerVersions(
