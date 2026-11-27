@@ -1393,6 +1393,24 @@ public actor MatrixStoreWriter {
         try modelContext.save()
     }
 
+    /// Record a slot this client just set on the server, ahead of its
+    /// sync echo, so slot-dependent reads (call availability, MatrixRTC
+    /// membership) see it at once. Overwrites the stored row; the echo
+    /// carries the same content.
+    public func recordSentRTCSlot(
+        roomId: RoomId, slotId: String, content: [String: AnyCodable]
+    ) throws {
+        let id = roomId.value
+        let room = try modelContext.fetch(
+            FetchDescriptor<SDRoom>(predicate: #Predicate { $0.roomId == id })).first
+        guard let room else {
+            try adoptRTCSlot(roomId: roomId, slotId: slotId, content: content)
+            return
+        }
+        try applyRTCSlot(slotId: slotId, content: content, room: room)
+        try modelContext.save()
+    }
+
     /// `m.rtc.slot` (MSC4143). Spelled out here because MatrixRTC sits
     /// above the store.
     static let rtcSlotEventType = "m.rtc.slot"

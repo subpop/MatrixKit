@@ -222,6 +222,19 @@ struct StickyStoreTests {
         #expect(try reader.rtcSlotContents(roomId: Self.room)["m.call#other"] == nil)
     }
 
+    @Test("A slot this client sent overwrites the stored row")
+    func recordSentRTCSlot() async throws {
+        let (writer, reader) = try makeStore()
+        let closed: [String: AnyCodable] = ["status": .string("closed")]
+        let open: [String: AnyCodable] = [
+            "status": .string("open"), "application": .object(["type": .string("m.call")]),
+        ]
+        try await writer.apply(delta(sticky: []))  // creates the room row
+        try await writer.recordSentRTCSlot(roomId: Self.room, slotId: "m.call#room", content: closed)
+        try await writer.recordSentRTCSlot(roomId: Self.room, slotId: "m.call#room", content: open)
+        #expect(try reader.rtcSlotContents(roomId: Self.room)["m.call#room"] == open)
+    }
+
     @Test("Decrypted plaintext without a sticky_key leaves the map")
     func lateDecryptionWithoutKey() async throws {
         let (writer, reader) = try makeStore()
