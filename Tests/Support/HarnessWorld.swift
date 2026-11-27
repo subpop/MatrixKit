@@ -865,14 +865,6 @@ public actor HarnessWorld {
 
     // MARK: - RTC
 
-    public func rtcTransports(baseURL: String) -> HarnessResponse {
-        .raw("""
-            {"rtc_transports": [
-              {"type": "livekit", "livekit_service_url": "\(baseURL)"}
-            ]}
-            """)
-    }
-
     public func openIDToken() -> HarnessResponse {
         .json(OpenIDToken(
             accessToken: "openid-tok", tokenType: "Bearer",
@@ -880,28 +872,6 @@ public actor HarnessWorld {
     }
 
     private var delayCounter = 0
-    private var delayedSchedules: [(room: String, type: String, delayMs: Int)] = []
-    private var delayedCancels: [String] = []
-
-    public func scheduleDelayed(roomId: String, type: String, delayMs: Int) -> HarnessResponse {
-        delayCounter += 1
-        delayedSchedules.append((roomId, type, delayMs))
-        return .raw(#"{"delay_id":"d\#(delayCounter)"}"#)
-    }
-
-    public func cancelDelayed(id: String) -> HarnessResponse {
-        delayedCancels.append(id)
-        return .json(EmptyResponse())
-    }
-
-    public func recordedDelayedSchedules() -> [(room: String, type: String, delayMs: Int)] {
-        delayedSchedules
-    }
-
-    public func recordedDelayedCancels() -> [String] {
-        delayedCancels
-    }
-
     // MARK: - Delayed events (MSC4140, stable)
 
     /// A stable delayed event as the fake server tracks it.
@@ -1021,9 +991,8 @@ public actor HarnessWorld {
 
     // MARK: - LiveKit transport (MSC4195, stable)
 
-    /// Stable `transports` entries for `GET /v1/rtc/transports`. Nil keeps
-    /// the legacy `rtc_transports` response the MSC3401 suites expect.
-    private var stableRTCTransports: [[String: AnyCodable]]?
+    /// `transports` entries for `GET /v1/rtc/transports` (none by default).
+    private var stableRTCTransports: [[String: AnyCodable]] = []
     private var liveKitTokenRequests: [[String: AnyCodable]] = []
     private var liveKitDelegations: [[String: AnyCodable]] = []
     /// When set, delegation requests fail with this errcode (HTTP 400).
@@ -1040,9 +1009,9 @@ public actor HarnessWorld {
     public func recordedLiveKitTokenRequests() -> [[String: AnyCodable]] { liveKitTokenRequests }
     public func recordedLiveKitDelegations() -> [[String: AnyCodable]] { liveKitDelegations }
 
-    /// The stable transports response, or nil for the legacy one.
-    public func stableTransportsResponse() -> HarnessResponse? {
-        stableRTCTransports.map { .json(["transports": AnyCodable.array($0.map(AnyCodable.object))]) }
+    /// The `GET /v1/rtc/transports` response.
+    public func stableTransportsResponse() -> HarnessResponse {
+        .json(["transports": AnyCodable.array(stableRTCTransports.map(AnyCodable.object))])
     }
 
     public func liveKitToken(request: HarnessRequest) -> HarnessResponse {
@@ -1072,10 +1041,6 @@ public actor HarnessWorld {
         }
         liveKitDelegations.append(body)
         return .json(EmptyResponse())
-    }
-
-    public func sfuToken() -> HarnessResponse {
-        .raw(#"{"url": "wss://livekit.test", "jwt": "livekit-jwt"}"#)
     }
 
     // MARK: - OIDC issuer (loopback)

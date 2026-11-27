@@ -67,30 +67,6 @@
       "sourceFile": "MSC4143 (harness)"
     },
     {
-      "method": "GET",
-      "pathTemplate": "/_matrix/client/unstable/org.matrix.msc4143/rtc/transports",
-      "requiresAuth": true,
-      "sourceFile": "MSC4143 unstable (harness)"
-    },
-    {
-      "method": "POST",
-      "pathTemplate": "/_matrix/client/unstable/org.matrix.msc4140/delayed_events/{delayId}",
-      "requiresAuth": true,
-      "sourceFile": "MSC4140 unstable (harness)"
-    },
-    {
-      "method": "POST",
-      "pathTemplate": "/sfu/get",
-      "requiresAuth": false,
-      "sourceFile": "LiveKit SFU (harness loopback)"
-    },
-    {
-      "method": "POST",
-      "pathTemplate": "/get_token",
-      "requiresAuth": false,
-      "sourceFile": "LiveKit SFU (harness loopback)"
-    },
-    {
       "method": "PUT",
       "pathTemplate": "/_matrix/client/v3/rooms/{roomId}/delayed_event/{eventType}/{txnId}",
       "requiresAuth": true,
