@@ -225,6 +225,8 @@ public actor RTCPerMemberEncryption {
         current = first
         emit(.ownKeyActivated(ownMediaKey(first)))
         members = others(initial)
+        MatrixRTCLog.encryption.info(
+            "Started key distribution members=\(self.members.count, privacy: .public) room=\(self.roomId.value, privacy: .private(mask: .hash))")
         await send(first, to: Set(members.keys))
         let interval = timing.periodicRotation
         let sleep = self.sleep
@@ -261,6 +263,10 @@ public actor RTCPerMemberEncryption {
         let left = Set(members.keys).subtracting(next.keys)
         let joined = Set(next.keys).subtracting(members.keys)
         members = next
+        if !joined.isEmpty || !left.isEmpty {
+            MatrixRTCLog.encryption.info(
+                "Members changed joined=\(joined.count, privacy: .public) left=\(left.count, privacy: .public) members=\(next.count, privacy: .public)")
+        }
         for id in left {
             devices[id] = nil
             undelivered.remove(id)
@@ -328,13 +334,26 @@ public actor RTCPerMemberEncryption {
             roomId: roomId, memberId: ownMemberId, index: key.index, key: key.key).content
         var failed: Set<String> = []
         for id in memberIds.sorted() {
-            guard let member = members[id], let device = await device(for: member) else { continue }
-            if requireCrossSigned, !device.isCrossSigned { continue }
+            guard let member = members[id] else { continue }
+            guard let device = await device(for: member) else {
+                MatrixRTCLog.encryption.error(
+                    "Key not sent: \(member.encryptionInfo == nil ? "membership has no encryption info" : "sender device unknown", privacy: .public) index=\(key.index, privacy: .public) user=\(member.sender.value, privacy: .private(mask: .hash)) member=\(id, privacy: .private(mask: .hash))")
+                continue
+            }
+            if requireCrossSigned, !device.isCrossSigned {
+                MatrixRTCLog.encryption.error(
+                    "Key not sent: device not cross-signed index=\(key.index, privacy: .public) user=\(member.sender.value, privacy: .private(mask: .hash)) device=\(device.deviceId.value, privacy: .private(mask: .hash))")
+                continue
+            }
             do {
                 try await transport.sendKey(content: content, to: member.sender, device: device.deviceId)
                 undelivered.remove(id)
+                MatrixRTCLog.encryption.info(
+                    "Key sent index=\(key.index, privacy: .public) user=\(member.sender.value, privacy: .private(mask: .hash)) device=\(device.deviceId.value, privacy: .private(mask: .hash))")
             } catch {
                 failed.insert(id)
+                MatrixRTCLog.encryption.error(
+                    "Key send failed, will retry index=\(key.index, privacy: .public) user=\(member.sender.value, privacy: .private(mask: .hash)): \(error.localizedDescription, privacy: .public)")
             }
         }
         if !failed.isEmpty {
@@ -379,17 +398,21 @@ public actor RTCPerMemberEncryption {
     /// Process a decrypted to-device event. Anything other than a valid,
     /// Olm-encrypted `m.rtc.encryption_key` for this room is ignored.
     public func ingest(_ event: BasicEvent) async {
+        guard !stopped, event.type == RTCIdentifier.encryptionKeyEventType else { return }
         guard
-            !stopped,
-            event.type == RTCIdentifier.encryptionKeyEventType,
             event.olmOrigin != nil,
             event.sender != nil,
-            let key = RTCEncryptionKey(content: event.content),
-            key.roomId == roomId,
-            key.memberId != ownMemberId
-        else { return }
+            let key = RTCEncryptionKey(content: event.content)
+        else {
+            MatrixRTCLog.encryption.error(
+                "Key rejected: \(event.olmOrigin == nil ? "not Olm-encrypted" : "malformed", privacy: .public) user=\((event.sender?.value ?? "none"), privacy: .private(mask: .hash))")
+            return
+        }
+        guard key.roomId == roomId, key.memberId != ownMemberId else { return }
         pruneHeldKeys()
         guard let member = members[key.memberId] else {
+            MatrixRTCLog.encryption.info(
+                "Key held until membership is known index=\(key.index, privacy: .public) member=\(key.memberId, privacy: .private(mask: .hash))")
             guard heldKeys[key.memberId] != nil || heldKeys.count < timing.maxHeldMembers
             else { return }
             var held = heldKeys[key.memberId, default: []]
@@ -401,13 +424,25 @@ public actor RTCPerMemberEncryption {
     }
 
     private func accept(_ event: BasicEvent, key: RTCEncryptionKey, from member: RTCJoinedMember) async {
-        guard
-            let sender = event.sender, sender == member.sender,
-            let origin = event.olmOrigin,
-            let device = await device(for: member),
-            device.curve25519 == origin.curve25519, device.ed25519 == origin.ed25519,
-            !requireCrossSigned || device.isCrossSigned
-        else { return }
+        func reject(_ reason: String) {
+            MatrixRTCLog.encryption.error(
+                "Key rejected: \(reason, privacy: .public) index=\(key.index, privacy: .public) user=\(member.sender.value, privacy: .private(mask: .hash)) member=\(key.memberId, privacy: .private(mask: .hash))")
+        }
+        guard let sender = event.sender, sender == member.sender, let origin = event.olmOrigin else {
+            return reject("sender is not the member's user")
+        }
+        guard let device = await device(for: member) else {
+            return reject(member.encryptionInfo == nil
+                ? "membership has no encryption info" : "sender device unknown")
+        }
+        guard device.curve25519 == origin.curve25519, device.ed25519 == origin.ed25519 else {
+            return reject("sent from a different device than the membership")
+        }
+        guard !requireCrossSigned || device.isCrossSigned else {
+            return reject("device not cross-signed")
+        }
+        MatrixRTCLog.encryption.info(
+            "Key accepted index=\(key.index, privacy: .public) user=\(sender.value, privacy: .private(mask: .hash)) member=\(key.memberId, privacy: .private(mask: .hash))")
         emit(.remoteKey(RTCMediaKey(
             sender: sender, memberId: key.memberId, index: key.index, key: key.key)))
     }
