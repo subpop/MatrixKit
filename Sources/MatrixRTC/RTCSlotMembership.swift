@@ -19,6 +19,14 @@ public protocol RTCMembershipTransport: Sendable {
     ) async throws -> String
     /// Apply a delayed-event action.
     func performDelayedAction(_ action: DelayedEventsClient.Action, delayId: String) async throws
+    /// Get ready to encrypt member events in an encrypted room (share the
+    /// room key with current members), so the first sends don't wait on
+    /// it. Best effort: the sends prepare again if this fails.
+    func prepareEncryption(roomId: RoomId) async
+}
+
+extension RTCMembershipTransport {
+    public func prepareEncryption(roomId: RoomId) async {}
 }
 
 extension MatrixClient: RTCMembershipTransport {
@@ -55,6 +63,12 @@ extension MatrixClient: RTCMembershipTransport {
         _ action: DelayedEventsClient.Action, delayId: String
     ) async throws {
         try await delayedEvents.perform(action, delayId: delayId)
+    }
+
+    public func prepareEncryption(roomId: RoomId) async {
+        guard let members = try? await rooms.joinedMembers(roomId) else { return }
+        try? await roomCrypto.ensureShared(
+            roomId: roomId, users: Array(members.keys), excludingDevice: deviceId)
     }
 }
 
@@ -213,9 +227,14 @@ public actor RTCSlotMembership {
         leaveDelayId = try await scheduleDelayedLeave(
             delayMs: delegation?.delayMs ?? timing.leaveDelayMs)
         lastRestart = now()
+        // The delayed leave exists before the join, so a crash in between
+        // still ends the membership. Sending the join and handing the
+        // leave to the homeserver are independent, so they run together.
+        async let delegated: Void = delegateIfNeeded()
         do {
             try await sendMember(member, purpose: "join")
         } catch {
+            await delegated
             if let leaveDelayId {
                 try? await transport.performDelayedAction(.cancel, delayId: leaveDelayId)
             }
@@ -223,10 +242,8 @@ public actor RTCSlotMembership {
             state = .ended
             throw error
         }
+        await delegated
         state = .joined
-        if let delegation, let delayId = leaveDelayId {
-            await delegateOrFallBack(delegation, delayId: delayId)
-        }
         MatrixRTCLog.membership.info(
             "Joined delayedLeave=\(self.isDelegated ? "delegated to the homeserver" : "restarted by this client", privacy: .public) member=\(self.member.memberId, privacy: .private(mask: .hash))")
         emit(.joined(memberId: member.memberId))
@@ -239,6 +256,11 @@ public actor RTCSlotMembership {
         return try await transport.scheduleMemberEvent(
             roomId: roomId, content: delayedLeave.content, encrypted: encrypted,
             delayMs: delayMs, stickyDurationMs: timing.stickyDurationMs)
+    }
+
+    private func delegateIfNeeded() async {
+        guard let delegation, let delayId = leaveDelayId else { return }
+        await delegateOrFallBack(delegation, delayId: delayId)
     }
 
     /// Delegate the long delayed leave, or replace it with a short one
@@ -312,6 +334,13 @@ public actor RTCSlotMembership {
         } else if !session.isJoinable {
             try? await leave(reason: RTCLeaveReason(code: RTCLeaveReason.Code.slotClosed))
         }
+    }
+
+    /// Treat the membership as gone without sending anything, e.g. when
+    /// the homeserver fired a delegated delayed leave this client never
+    /// saw. Emits `.lost`; a fresh membership is needed to return.
+    public func markLost(reason: String) {
+        lose(reason: reason)
     }
 
     // MARK: - Keep-alive

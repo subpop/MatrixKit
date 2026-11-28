@@ -74,8 +74,13 @@ public enum RTCCallEvent: Hashable, Sendable {
     case updated(RTCCallSnapshot)
     /// Key material for the transport's key provider.
     case key(RTCKeyEvent)
-    /// The call ended for us: we left, were forced out (slot closed,
-    /// encryption changed), or lost the membership. Join again to return.
+    /// Our membership ended without us leaving: its delayed leave fired
+    /// (e.g. after a network outage) or it could not be kept alive.
+    /// Peers no longer count us. Call `rejoin()` to return with a fresh
+    /// membership, or `leave()` to give up.
+    case membershipLost(reason: String)
+    /// The call ended for us: we left, or were forced out (slot closed,
+    /// encryption changed).
     case ended(RTCMembershipEvent)
 }
 
@@ -86,6 +91,8 @@ public enum RTCCallError: Error, Hashable, Sendable {
     case noSFUAvailable
     /// The slot is not open for joining in this room.
     case slotNotJoinable
+    /// The call already ended; start a new coordinator to call again.
+    case callEnded
 }
 
 /// One device's participation in one MatrixRTC `m.call` slot: joins the
@@ -143,10 +150,12 @@ public actor RTCCallCoordinator {
     private var expiryTask: Task<Void, Never>?
     private var continuations: [AsyncStream<RTCCallEvent>.Continuation] = []
     private var ended = false
-    /// Whether our membership has appeared in a resolved session yet, and
-    /// whether its later disappearance was reported.
+    /// Whether our membership has appeared in a resolved session yet; its
+    /// disappearance after that means it ended without us.
     private var ownMembershipSeen = false
-    private var ownMembershipMissingReported = false
+    /// The member ID of the current membership; events from earlier
+    /// memberships (left or lost before a rejoin) are ignored.
+    private var currentMemberId: String?
 
     public init(
         configuration: Configuration, source: any RTCSessionSource,
@@ -189,16 +198,70 @@ public actor RTCCallCoordinator {
     /// token cannot be fetched (the membership is then left again).
     @discardableResult
     public func join() async throws -> RTCCallSnapshot {
+        guard !ended else { throw RTCCallError.callEnded }
+        return try await performJoin()
+    }
+
+    /// Return to the call with a fresh membership after
+    /// `.membershipLost`, or when the app's media connection can't
+    /// recover. A still-live old membership is left first, so peers drop
+    /// its member ID; its keys and SFU tokens are discarded. MSC4143
+    /// requires a new member ID for every join.
+    @discardableResult
+    public func rejoin() async throws -> RTCCallSnapshot {
+        guard !ended else { throw RTCCallError.callEnded }
+        let old = membership
+        membership = nil
+        currentMemberId = nil
+        for task in tasks { task.cancel() }
+        tasks.removeAll()
+        await encryption?.stop()
+        encryption = nil
+        tokens.removeAll()
+        snapshot = nil
+        ownMembershipSeen = false
+        if let old, await old.state == .joined {
+            // Best effort, off the rejoin's path: on a bad network the
+            // leave may be slow, and the old delayed leave fires anyway.
+            Task {
+                try? await old.leave(
+                    reason: RTCLeaveReason(code: CallApplication.LeaveCode.transportError))
+            }
+        }
+        MatrixRTCLog.membership.info("Rejoining the slot")
+        return try await performJoin()
+    }
+
+    /// One join, done in two phases of concurrent work:
+    /// 1. Independent lookups: our LiveKit transport, the room key for
+    ///    encrypted member events, and the devices of members already in
+    ///    the call (for our first media key).
+    /// 2. The membership (its delayed leave scheduled first, then the join
+    ///    and its delegation together), the SFU tokens, and our first key.
+    ///    MSC4195's `get_token` only checks room membership, so the token
+    ///    needn't wait for the join; peers hold keys until they see it.
+    private func performJoin() async throws -> RTCCallSnapshot {
         let roomId = configuration.roomId
         encrypted = await source.isEncrypted(roomId: roomId)
         let session = try await resolve()
         guard session.isJoinable else { throw RTCCallError.slotNotJoinable }
-        let local = (try? await endpoints.localTransports()) ?? []
+
+        let endpoints = self.endpoints
+        let membershipTransport = self.membershipTransport
+        let keyTransport = self.keyTransport
+        let encryptedRoom = encrypted
+        async let lookedUpTransports = (try? await endpoints.localTransports()) ?? []
+        async let preparedEncryption: Void = Self.prepareEncryption(
+            encryptedRoom, roomId: roomId, transport: membershipTransport)
+        async let lookedUpDevices = Self.devices(
+            of: encryptedRoom ? session.members : [], in: roomId, transport: keyTransport)
+        let local = await lookedUpTransports
         guard let publish = LiveKitTransportRules.publishTransport(local: local, members: session.members)
         else { throw RTCCallError.noSFUAvailable }
         self.publish = publish
+        await preparedEncryption
+        let knownDevices = await lookedUpDevices
 
-        let endpoints = self.endpoints
         let delegation = publish.serverName == nil
             ? RTCSlotMembership.Delegation(delayMs: configuration.delegatedLeaveDelayMs) {
                 memberId, delayId in
@@ -214,46 +277,100 @@ public actor RTCCallCoordinator {
             encrypted: encrypted, timing: configuration.membershipTiming, delegation: delegation,
             sleep: sleep, now: now)
         self.membership = membership
+        let ownMemberId = await membership.member.memberId
+        currentMemberId = ownMemberId
         let membershipEvents = await membership.events()
         tasks.append(Task { [weak self] in
             for await event in membershipEvents {
-                if case .joined = event { continue }
-                await self?.finish(event)
+                await self?.handle(event)
             }
         })
-        try await membership.join()
-        let ownMemberId = await membership.member.memberId
 
-        if encrypted {
-            let encryption = RTCPerMemberEncryption(
+        let encryption: RTCPerMemberEncryption? = encrypted
+            ? RTCPerMemberEncryption(
                 transport: keyTransport, roomId: roomId, ownSender: configuration.ownUserId,
                 ownMemberId: ownMemberId, sleep: sleep, now: now)
-            self.encryption = encryption
-            let keyEvents = await encryption.events()
+            : nil
+        if let created = encryption {
+            await created.prime(devices: knownDevices)
+            self.encryption = created
+            let keyEvents = await created.events()
             tasks.append(Task { [weak self] in
                 for await event in keyEvents { await self?.emit(.key(event)) }
             })
             let toDevice = self.toDevice
             tasks.append(Task {
                 for await batch in await toDevice() {
-                    for event in batch { await encryption.ingest(event) }
+                    for event in batch { await created.ingest(event) }
                 }
             })
-            await encryption.start(members: session.members)
         }
 
+        async let joined: Void = membership.join()
+        async let authorized: Void = authorize(
+            members: session.members, ownMemberId: ownMemberId, required: true)
+        async let keysStarted: Void = Self.start(encryption, members: session.members)
         do {
-            try await authorize(members: session.members, ownMemberId: ownMemberId, required: true)
+            try await joined
+        } catch {
+            await encryption?.stop()
+            throw error
+        }
+        do {
+            try await authorized
         } catch {
             try? await membership.leave(reason: RTCLeaveReason(code: CallApplication.LeaveCode.transportError))
             throw error
         }
+        await keysStarted
         publishSnapshot(members: session.members, ownMemberId: ownMemberId)
         scheduleExpiryRefresh(session.nextExpiry)
         if !session.unknownMembershipSenders.isEmpty {
             await source.refreshMembers(roomId: roomId)
         }
         return snapshot ?? RTCCallSnapshot(ownMemberId: ownMemberId, members: [], connections: [])
+    }
+
+    private static func prepareEncryption(
+        _ encryptedRoom: Bool, roomId: RoomId, transport: any RTCMembershipTransport
+    ) async {
+        guard encryptedRoom else { return }
+        await transport.prepareEncryption(roomId: roomId)
+    }
+
+    /// The devices behind `members`' membership events, by member ID.
+    private static func devices(
+        of members: [RTCJoinedMember], in roomId: RoomId, transport: any RTCKeyTransport
+    ) async -> [String: SenderDevice] {
+        await withTaskGroup(of: (String, SenderDevice?).self) { group in
+            for member in members {
+                group.addTask { (member.member.memberId, await transport.device(of: member, in: roomId)) }
+            }
+            var found: [String: SenderDevice] = [:]
+            for await (memberId, device) in group {
+                if let device { found[memberId] = device }
+            }
+            return found
+        }
+    }
+
+    private static func start(_ encryption: RTCPerMemberEncryption?, members: [RTCJoinedMember]) async {
+        await encryption?.start(members: members)
+    }
+
+    /// Route a membership's lifecycle event. Events from memberships
+    /// replaced by a rejoin are ignored.
+    private func handle(_ event: RTCMembershipEvent) async {
+        switch event {
+        case .joined:
+            return
+        case .lost(let memberId, let reason):
+            guard memberId == currentMemberId, !ended else { return }
+            emit(.membershipLost(reason: reason))
+        case .left(let memberId, _):
+            guard memberId == currentMemberId else { return }
+            await finish(event)
+        }
     }
 
     /// Leave the slot with `reason` and stop all work.
@@ -286,10 +403,11 @@ public actor RTCCallCoordinator {
         // peers drop us while we still consider ourselves joined.
         if session.members.contains(where: { $0.member.memberId == ownMemberId }) {
             ownMembershipSeen = true
-        } else if ownMembershipSeen, !ownMembershipMissingReported, session.isJoinable {
-            ownMembershipMissingReported = true
+        } else if ownMembershipSeen, session.isJoinable {
             MatrixRTCLog.membership.error(
                 "Own membership no longer in the session (its delayed leave probably fired) member=\(ownMemberId, privacy: .private(mask: .hash))")
+            await membership.markLost(reason: "Membership no longer in the session")
+            return
         }
         await encryption?.membersChanged(session.members)
         try? await authorize(members: session.members, ownMemberId: ownMemberId, required: false)
@@ -322,12 +440,32 @@ public actor RTCCallCoordinator {
             publishing: publish, members: others, ownServerName: configuration.ownUserId.serverName)
         let wanted = Set(targets.map(\.url))
         tokens = tokens.filter { wanted.contains($0.key) }
-        for (index, sfu) in targets.enumerated() where tokens[sfu.url] == nil {
-            do {
-                let token = try await endpoints.token(
-                    for: sfu, roomId: configuration.roomId, slotId: slotId, memberId: ownMemberId)
+        let missing = targets.enumerated().filter { tokens[$0.element.url] == nil }
+        let endpoints = self.endpoints
+        let roomId = configuration.roomId
+        let slotId = self.slotId
+        // Each SFU's token is independent, so fetch them together.
+        let results = await withTaskGroup(of: (Int, LiveKitSFU, Result<String, any Error>).self) { group in
+            for (index, sfu) in missing {
+                group.addTask {
+                    do {
+                        let token = try await endpoints.token(
+                            for: sfu, roomId: roomId, slotId: slotId, memberId: ownMemberId)
+                        return (index, sfu, .success(token))
+                    } catch {
+                        return (index, sfu, .failure(error))
+                    }
+                }
+            }
+            var collected: [(Int, LiveKitSFU, Result<String, any Error>)] = []
+            for await result in group { collected.append(result) }
+            return collected
+        }
+        for (index, sfu, result) in results {
+            switch result {
+            case .success(let token):
                 tokens[sfu.url] = RTCConnection(sfu: sfu, token: token, isPublishing: index == 0)
-            } catch {
+            case .failure(let error):
                 // Our own SFU is required to join; others retry on refresh.
                 if required, index == 0 { throw error }
             }

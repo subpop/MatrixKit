@@ -217,6 +217,12 @@ public actor RTCPerMemberEncryption {
 
     // MARK: - Lifecycle
 
+    /// Seed the device cache with lookups done ahead of `start`, keyed by
+    /// member ID, so the first key send doesn't wait on them.
+    public func prime(devices known: [String: SenderDevice]) {
+        devices.merge(known) { current, _ in current }
+    }
+
     /// Create and activate our first key (no peer holds an older one to
     /// wait for), share it with `members`, and start periodic rotation.
     public func start(members initial: [RTCJoinedMember]) async {

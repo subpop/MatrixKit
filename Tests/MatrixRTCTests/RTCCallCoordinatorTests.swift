@@ -44,6 +44,7 @@ struct RTCCallCoordinatorTests {
     actor FakeEndpoints: RTCLiveKitEndpoints {
         var local: [LiveKitTransport] = [LiveKitTransport(url: localSFU)]
         var tokenRequests: [LiveKitSFU] = []
+        var tokenMemberIds: [String] = []
         var failing: Set<URL> = []
         var delegations = 0
 
@@ -53,6 +54,7 @@ struct RTCCallCoordinatorTests {
         func localTransports() -> [LiveKitTransport] { local }
         func token(for sfu: LiveKitSFU, roomId: RoomId, slotId: String, memberId: String) throws -> String {
             tokenRequests.append(sfu)
+            tokenMemberIds.append(memberId)
             if failing.contains(sfu.url) { throw MatrixError.networkError("down") }
             return "jwt-\(sfu.url.host() ?? "")"
         }
@@ -186,6 +188,61 @@ struct RTCCallCoordinatorTests {
         // A membership is only ever sent when it is then left again.
         let sends = await f.signaling.memberSends
         #expect(sends.isEmpty || sends == ["join", "leave"])
+    }
+
+    // MARK: - Lost memberships and rejoin
+
+    /// Our own membership as the session source would report it.
+    static func ownEntry(_ memberId: String) -> StickyMapEntry {
+        entry(me.value, memberId, sfu: localSFU)
+    }
+
+    @Test("A membership that vanishes from the session is reported lost, not ended")
+    func vanishedMembership() async throws {
+        let f = Fixture()
+        let coordinator = f.coordinator()
+        let events = await coordinator.events()
+        let joined = try await coordinator.join()
+        await f.source.setEntries([Self.ownEntry(joined.ownMemberId)])
+        await coordinator.refresh()
+        // The homeserver fired our delegated leave: we drop out.
+        await f.source.setEntries([])
+        await coordinator.refresh()
+        var lost = false
+        for await event in events {
+            if case .membershipLost = event { lost = true; break }
+            if case .ended = event { break }
+        }
+        #expect(lost)
+    }
+
+    @Test("Rejoining uses a fresh member ID with its own token")
+    func rejoinFreshMember() async throws {
+        let f = Fixture()
+        let coordinator = f.coordinator()
+        let first = try await coordinator.join()
+        await f.source.setEntries([Self.ownEntry(first.ownMemberId)])
+        await coordinator.refresh()
+        await f.source.setEntries([])
+        await coordinator.refresh()
+        let second = try await coordinator.rejoin()
+        #expect(second.ownMemberId != first.ownMemberId)
+        #expect(await f.endpoints.tokenMemberIds.last == second.ownMemberId)
+        // The lost membership sent nothing more; the new one joined.
+        #expect(await f.signaling.memberSends == ["join", "join"])
+    }
+
+    @Test("Rejoining while the old membership is live leaves it")
+    func rejoinLeavesLiveMembership() async throws {
+        let f = Fixture()
+        let coordinator = f.coordinator()
+        try await coordinator.join()
+        try await coordinator.rejoin()
+        // The old leave runs off the rejoin's path; give it a moment.
+        for _ in 0..<200 where await f.signaling.memberSends.count < 3 {
+            try await Task.sleep(for: .milliseconds(5))
+        }
+        #expect(await f.signaling.memberSends.sorted() == ["join", "join", "leave"])
     }
 
     // MARK: - Refresh
