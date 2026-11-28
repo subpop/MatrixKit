@@ -101,7 +101,7 @@ func formatEvent(_ event: MessageEvent, localUser: UserId?) -> String? {
     case .roomCreate, .roomAvatar, .roomPowerLevels, .roomEncryption, .roomTombstone,
         .roomCanonicalAlias, .roomPinnedEvents, .roomJoinRules, .roomHistoryVisibility,
         .roomGuestAccess,
-        .roomServerACL:
+        .roomServerACL, .rtcSlot, .rtcMember:
         return "\(time) \(styled("\(sender) updated \(event.type)", ANSI.dim))"
     case .reaction, .pollResponse, .callCandidates, .callNegotiate,
         .callSelectAnswer, .callSDPStreamMetadataChanged,
