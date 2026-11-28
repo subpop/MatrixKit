@@ -57,7 +57,7 @@ struct DelayedEventsComplianceTests {
             let delayed = await client(harness)
             let id = try await delayed.schedule(
                 Self.room, eventType: "m.rtc.member",
-                content: ["sticky_key": AnyCodable.string("m1")],
+                content: ["msc4354_sticky_key": AnyCodable.string("m1")],
                 delayMs: 30_000, stateKey: c.stateKey, stickyDurationMs: c.stickyDurationMs)
             let record = try #require(await harness.world.stableDelayedEvent(id))
             #expect(record.roomId == Self.room.value)
@@ -65,7 +65,7 @@ struct DelayedEventsComplianceTests {
             #expect(record.delayMs == 30_000)
             #expect(record.stateKey == c.stateKey)
             #expect(record.stickyDurationMs == c.stickyDurationMs)
-            #expect(record.content["sticky_key"] == .string("m1"))
+            #expect(record.content["msc4354_sticky_key"] == .string("m1"))
         }
     }
 

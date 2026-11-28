@@ -181,13 +181,13 @@ public func stickyEvent(
     content: [String: AnyCodable] = [:]
 ) -> MessageEvent {
     var body = content
-    if let stickyKey { body["sticky_key"] = .string(stickyKey) }
+    if let stickyKey { body["msc4354_sticky_key"] = .string(stickyKey) }
     return MessageEvent(
         type: type,
         eventId: EventId(unchecked: "$\(id)"),
         sender: UserId(unchecked: sender),
         originServerTs: ts,
         content: body,
-        unsigned: remainingMs.map { ["sticky_duration_remaining_ms": .int($0)] },
+        unsigned: remainingMs.map { ["msc4354_sticky_duration_ttl_ms": .int($0)] },
         sticky: StickyInfo(durationMs: durationMs))
 }

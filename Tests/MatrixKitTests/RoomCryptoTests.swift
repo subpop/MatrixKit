@@ -115,7 +115,7 @@ struct RoomCryptoTests {
             type: sent[0].type, eventId: EventId(unchecked: "$e1"),
             sender: aliceUser, roomId: room, originServerTs: 1,
             content: sent[0].content,
-            unsigned: ["sticky_duration_remaining_ms": .int(1_000)],
+            unsigned: ["msc4354_sticky_duration_ttl_ms": .int(1_000)],
             sticky: StickyInfo(durationMs: 3_600_000))
         let decrypted = await bob.decryptRoomEvent(wire, in: room)
         #expect(decrypted?.sticky == StickyInfo(durationMs: 3_600_000))
@@ -175,7 +175,7 @@ struct RoomCryptoTests {
         await bob.receiveRoomKey(BasicEvent(
             type: "m.room_key", sender: aliceUser, content: shares[0].content))
         let envelope = try await alice.encryptContent(
-            room, ["sticky_key": AnyCodable.string("m1")], eventType: "m.rtc.member",
+            room, ["msc4354_sticky_key": AnyCodable.string("m1")], eventType: "m.rtc.member",
             deviceId: DeviceId("ALICE"))
         #expect(await aliceSender.sent.isEmpty)
         #expect(envelope["algorithm"] == .string("m.megolm.v1.aes-sha2"))
@@ -185,7 +185,7 @@ struct RoomCryptoTests {
             sender: aliceUser, roomId: room, originServerTs: 1, content: envelope)
         let decrypted = await bob.decryptRoomEvent(wire, in: room)
         #expect(decrypted?.type == "m.rtc.member")
-        #expect(decrypted?.content["sticky_key"] == .string("m1"))
+        #expect(decrypted?.content["msc4354_sticky_key"] == .string("m1"))
     }
 
     @Test("encrypted send forwards the sticky duration to the envelope")
@@ -193,7 +193,7 @@ struct RoomCryptoTests {
         let (room, _, _) = try roomFixture()
         let (alice, _, _, sender) = try wirePair()
         _ = try await alice.sendEncryptedContent(
-            room, ["sticky_key": AnyCodable.string("m1")], eventType: "m.rtc.member",
+            room, ["msc4354_sticky_key": AnyCodable.string("m1")], eventType: "m.rtc.member",
             stickyDurationMs: 3_600_000)
         _ = try await alice.sendEncryptedContent(room, MessageContent.markdown("plain"))
         #expect(await sender.stickyDurations == [3_600_000, nil])

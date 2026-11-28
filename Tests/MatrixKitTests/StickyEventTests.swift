@@ -6,16 +6,17 @@ import MatrixKitTesting
 
 @Suite("Sticky events (MSC4354)")
 struct StickyEventTests {
-    /// The `/sync` `sticky.events` example from MSC4354.
+    /// The `/sync` `sticky.events` example from MSC4354, with the unstable
+    /// names servers use until a spec release (see `StickyEvents`).
     static let wire = #"""
         {
           "event_id": "$s1",
           "sender": "@bob:example.com",
           "type": "m.rtc.member",
-          "sticky": { "duration_ms": 300000 },
+          "msc4354_sticky": { "duration_ms": 300000 },
           "origin_server_ts": 1757920341020,
-          "content": { "sticky_key": "LAPTOPXX123" },
-          "unsigned": { "sticky_duration_remaining_ms": 258113 }
+          "content": { "msc4354_sticky_key": "LAPTOPXX123" },
+          "unsigned": { "msc4354_sticky_duration_ttl_ms": 258113 }
         }
         """#
 
@@ -25,6 +26,17 @@ struct StickyEventTests {
         #expect(event.sticky == StickyInfo(durationMs: 300_000))
         #expect(event.stickyDurationRemainingMs == 258_113)
         #expect(event.stickyKey == "LAPTOPXX123")
+    }
+
+    @Test("Coding keys use the StickyEvents wire names")
+    func codingKeysMatchStickyEvents() throws {
+        let event = try JSONDecoder().decode(MessageEvent.self, from: Data(Self.wire.utf8))
+        let encoded = try JSONSerialization.jsonObject(with: JSONEncoder().encode(event)) as? [String: Any]
+        #expect(encoded?[StickyEvents.eventField] != nil)
+
+        let room = JoinedRoomSync(sticky: StickyChunk(events: [event]))
+        let encodedRoom = try JSONSerialization.jsonObject(with: JSONEncoder().encode(room)) as? [String: Any]
+        #expect(encodedRoom?[StickyEvents.syncSection] != nil)
     }
 
     @Test("Round-trips through Codable")
@@ -53,7 +65,7 @@ struct StickyEventTests {
         let event = MessageEvent(
             type: "m.rtc.member", eventId: EventId(unchecked: "$s1"),
             sender: UserId(unchecked: "@a:x"), originServerTs: 1,
-            content: [:], unsigned: ["sticky_duration_remaining_ms": value],
+            content: [:], unsigned: ["msc4354_sticky_duration_ttl_ms": value],
             sticky: StickyInfo(durationMs: 60_000))
         #expect(event.stickyDurationRemainingMs == nil)
     }
@@ -61,7 +73,7 @@ struct StickyEventTests {
     // MARK: - /sync
 
     static func syncPayload(sticky: String?) -> String {
-        let stickySection = sticky.map { #","sticky":\#($0)"# } ?? ""
+        let stickySection = sticky.map { #","msc4354_sticky":\#($0)"# } ?? ""
         return #"""
             {"next_batch":"s2","rooms":{"join":{"!r:x":{
               "timeline":{"events":[{"event_id":"$t1","sender":"@a:x",
@@ -106,7 +118,7 @@ struct StickyEventTests {
         let hooks = SyncCryptoHooks(decryptRoomEvent: { event, _ in
             var clear = event
             clear.type = "m.rtc.member"
-            clear.content = ["sticky_key": .string("m1")]
+            clear.content = ["msc4354_sticky_key": .string("m1")]
             return clear
         })
         let result = await applySyncCryptoHooks(hooks, to: delta)
@@ -191,13 +203,13 @@ struct StickyEventTests {
             let (messages, _, _) = await harness.messageClient()
             _ = try await messages.sendEvent(
                 RoomId(unchecked: "!room:test"), eventType: "m.rtc.member",
-                content: ["sticky_key": AnyCodable.string("m1")],
+                content: ["msc4354_sticky_key": AnyCodable.string("m1")],
                 stickyDurationMs: duration)
             let sends = await harness.requests.filter {
                 $0.method == "PUT" && $0.path.contains("/send/")
             }
             #expect(sends.count == 1)
-            #expect(sends.first?.query["sticky_duration_ms"] == duration.map { "\($0)" })
+            #expect(sends.first?.query["org.matrix.msc4354.sticky_duration_ms"] == duration.map { "\($0)" })
         }
     }
 }

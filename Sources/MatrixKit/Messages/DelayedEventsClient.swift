@@ -90,7 +90,7 @@ public actor DelayedEventsClient {
             case delayMs = "delay_ms"
             case content
             case stateKey = "state_key"
-            case stickyDurationMs = "sticky_duration_ms"
+            case stickyDurationMs = "org.matrix.msc4354.sticky_duration_ms"  // StickyEvents.delayedEventBodyField
         }
 
         func encode(to encoder: any Encoder) throws {

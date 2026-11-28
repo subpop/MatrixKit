@@ -146,7 +146,7 @@ struct StickyStoreTests {
         let plain = MessageEvent(
             type: "m.rtc.member", eventId: EventId(unchecked: "$a"),
             sender: UserId(unchecked: "@alice:x"), originServerTs: 1_700_000_000_000,
-            content: ["sticky_key": .string("member1")])
+            content: ["msc4354_sticky_key": .string("member1")])
         try await writer.replaceEvent(plain, roomId: Self.room)
         let entry = try #require(
             try reader.stickyMap(roomId: Self.room, type: "m.rtc.member").first)
@@ -170,7 +170,7 @@ struct StickyStoreTests {
         var decrypted = MessageEvent(
             type: "m.rtc.member", eventId: EventId(unchecked: "$b"),
             sender: UserId(unchecked: "@bob:x"), originServerTs: 1_700_000_000_000,
-            content: ["sticky_key": .string("member1")])
+            content: ["msc4354_sticky_key": .string("member1")])
         decrypted.encryptionInfo = info
         try await writer.replaceEvent(decrypted, roomId: Self.room)
         let entries = try reader.stickyMap(roomId: Self.room, type: "m.rtc.member")

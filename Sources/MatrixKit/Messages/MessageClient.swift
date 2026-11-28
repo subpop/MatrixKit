@@ -33,7 +33,7 @@ public actor MessageClient {
         let response: SendEventResponse = try await transport.send(
             .put,
             path: "/_matrix/client/v3/rooms/\(roomId.pathSegmentEncoded)/send/\(eventType.pathSegmentEncoded)/\(transactionId.value.pathSegmentEncoded)",
-            query: stickyDurationMs.map { ["sticky_duration_ms": "\($0)"] },
+            query: stickyDurationMs.map { [StickyEvents.sendQueryParameter: "\($0)"] },
             body: content,
             accessToken: try await token()
         )

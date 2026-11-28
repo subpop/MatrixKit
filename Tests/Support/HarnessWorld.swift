@@ -919,7 +919,7 @@ public actor HarnessWorld {
             return .matrixError(code: "M_BAD_JSON", message: "Invalid delayed event", status: 400)
         }
         let stateKey = body["state_key"]?.stringValue
-        let sticky = body["sticky_duration_ms"]?.intValue
+        let sticky = body["org.matrix.msc4354.sticky_duration_ms"]?.intValue
         if stateKey != nil, sticky != nil {
             return .matrixError(
                 code: "M_INVALID_PARAM",

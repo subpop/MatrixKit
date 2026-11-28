@@ -70,7 +70,7 @@ public struct RTCMember: Hashable, Sendable {
             let member = content["member"]?.objectValue,
             let memberId = member["id"]?.stringValue, !memberId.isEmpty,
             let membership = member["membership"]?.stringValue.flatMap(Membership.init),
-            content["sticky_key"]?.stringValue == memberId
+            content[StickyEvents.contentKey]?.stringValue == memberId
         else { return nil }
         let application = content["application"]?.objectValue.flatMap(RTCApplication.init)
         if membership == .join, application == nil { return nil }
@@ -90,7 +90,7 @@ public struct RTCMember: Hashable, Sendable {
                 "id": .string(memberId),
                 "membership": .string(membership.rawValue),
             ]),
-            "sticky_key": .string(memberId),
+            StickyEvents.contentKey: .string(memberId),
         ]
         if let application { content["application"] = .object(application.content) }
         if let transports { content["transports"] = .object(transports.content) }

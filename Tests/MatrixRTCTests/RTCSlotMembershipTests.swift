@@ -357,7 +357,7 @@ struct RTCSlotMembershipTests {
             let puts = await harness.requests.filter { $0.method == "PUT" }
             #expect(puts.map { $0.path.contains("/delayed_event/") } == [true, false, false])
             #expect(puts.allSatisfy { $0.path.contains("m.rtc.member") })
-            #expect(puts.dropFirst().allSatisfy { $0.query["sticky_duration_ms"] == "3600000" })
+            #expect(puts.dropFirst().allSatisfy { $0.query["org.matrix.msc4354.sticky_duration_ms"] == "3600000" })
             #expect(await harness.world.stableDelayedEvent(delayId)?.outcome == "cancelled")
             #expect(await harness.world.stableDelayedEvent(delayId)?.stickyDurationMs == 3_600_000)
             try? await client.transport.shutdown()

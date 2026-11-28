@@ -110,7 +110,7 @@ struct RTCModelsTests {
                         "capabilities":["m.render_audio","m.render_video"]},
          "transports":{"published":[{"type":"m.livekit","url":"wss://livekit.alice.com"}],
                        "can_subscribe":["m.livekit"]},
-         "sticky_key":"xyzABCDEF0123"}
+         "msc4354_sticky_key":"xyzABCDEF0123"}
         """#
 
     @Test("The MSC4196 join example parses and round-trips")
@@ -121,7 +121,7 @@ struct RTCModelsTests {
         #expect(member.membership == .join)
         #expect(member.transports?.canSubscribe == ["m.livekit"])
         #expect(RTCMember(content: member.content) == member)
-        #expect(member.content["sticky_key"] == .string("xyzABCDEF0123"))
+        #expect(member.content["msc4354_sticky_key"] == .string("xyzABCDEF0123"))
         let call = try #require(member.application.flatMap(CallApplication.init))
         #expect(call.intent == .audio)
         #expect(call.supports(CallApplication.Capability.renderVideo) == true)
@@ -141,31 +141,31 @@ struct RTCModelsTests {
     static let memberCases: [MemberCase] = [
         MemberCase(
             name: "leave with a reason",
-            content: #"{"slot_id":"m.call#room","member":{"id":"m1","membership":"leave"},"leave_reason":{"code":"delayed_leave"},"sticky_key":"m1"}"#,
+            content: #"{"slot_id":"m.call#room","member":{"id":"m1","membership":"leave"},"leave_reason":{"code":"delayed_leave"},"msc4354_sticky_key":"m1"}"#,
             valid: true),
         MemberCase(
             name: "sticky_key must equal member.id",
-            content: #"{"slot_id":"m.call#room","member":{"id":"m1","membership":"leave"},"sticky_key":"m2"}"#,
+            content: #"{"slot_id":"m.call#room","member":{"id":"m1","membership":"leave"},"msc4354_sticky_key":"m2"}"#,
             valid: false),
         MemberCase(
             name: "a join needs an application",
-            content: #"{"slot_id":"m.call#room","member":{"id":"m1","membership":"join"},"sticky_key":"m1"}"#,
+            content: #"{"slot_id":"m.call#room","member":{"id":"m1","membership":"join"},"msc4354_sticky_key":"m1"}"#,
             valid: false),
         MemberCase(
             name: "unknown membership",
-            content: #"{"slot_id":"m.call#room","member":{"id":"m1","membership":"knock"},"sticky_key":"m1"}"#,
+            content: #"{"slot_id":"m.call#room","member":{"id":"m1","membership":"knock"},"msc4354_sticky_key":"m1"}"#,
             valid: false),
         MemberCase(
             name: "missing slot_id",
-            content: #"{"member":{"id":"m1","membership":"leave"},"sticky_key":"m1"}"#,
+            content: #"{"member":{"id":"m1","membership":"leave"},"msc4354_sticky_key":"m1"}"#,
             valid: false),
         MemberCase(
             name: "empty member ID",
-            content: #"{"slot_id":"m.call#room","member":{"id":"","membership":"leave"},"sticky_key":""}"#,
+            content: #"{"slot_id":"m.call#room","member":{"id":"","membership":"leave"},"msc4354_sticky_key":""}"#,
             valid: false),
         MemberCase(
             name: "content cleared to just the sticky key (MSC4354 map removal)",
-            content: #"{"sticky_key":"m1"}"#, valid: false),
+            content: #"{"msc4354_sticky_key":"m1"}"#, valid: false),
     ]
 
     @Test("Member content is validated strictly", arguments: memberCases)
@@ -190,7 +190,7 @@ struct RTCModelsTests {
              "application":{"type":"m.call"},
              "transports":{"published":["nope",{"url":"wss://x"},{"type":"m.livekit","url":"wss://sfu.x"}],
                            "can_subscribe":["m.livekit",7]},
-             "sticky_key":"m1"}
+             "msc4354_sticky_key":"m1"}
             """#)
         let member = try #require(RTCMember(content: content))
         #expect(member.transports?.published.map(\.type) == ["m.livekit"])
@@ -205,7 +205,7 @@ struct RTCModelsTests {
         let join = RTCMember.join(
             slotId: CallApplication.slotId, application: CallApplication().application,
             transports: nil)
-        #expect(join.content["sticky_key"] == .string(join.memberId))
+        #expect(join.content["msc4354_sticky_key"] == .string(join.memberId))
     }
 
     // MARK: - m.call and m.livekit

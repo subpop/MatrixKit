@@ -451,7 +451,8 @@ public struct MessageEvent: Hashable, Sendable, Codable {
     public var content: [String: AnyCodable]
     /// Server-supplied metadata (transaction IDs, `redacted_because`, …).
     public var unsigned: [String: AnyCodable]?
-    /// Top-level `sticky` object (MSC4354), present on sticky events.
+    /// Top-level sticky object (MSC4354, `StickyEvents.eventField`),
+    /// present on sticky events.
     /// Not protected from redaction: a redacted event loses it.
     public var sticky: StickyInfo?
     /// How the event was encrypted, set locally by decryption. Never
@@ -494,24 +495,25 @@ public struct MessageEvent: Hashable, Sendable, Codable {
         case originServerTs = "origin_server_ts"
         case content
         case unsigned
-        case sticky
+        case sticky = "msc4354_sticky"  // StickyEvents.eventField
     }
 
     /// Milliseconds until this event stops being sticky, from
-    /// `unsigned.sticky_duration_remaining_ms` (MSC4354). Authoritative
+    /// `unsigned` (MSC4354, `StickyEvents.remainingDurationField`). Authoritative
     /// for clients; the server omits it once the event has expired.
     /// Nil when absent or not a positive JSON integer.
     public var stickyDurationRemainingMs: Int? {
-        guard case .int(let remaining) = unsigned?["sticky_duration_remaining_ms"],
+        guard case .int(let remaining) = unsigned?[StickyEvents.remainingDurationField],
             remaining > 0
         else { return nil }
         return remaining
     }
 
-    /// The `content.sticky_key` that places a sticky event in an
-    /// ephemeral map (MSC4354 addendum). Read from decrypted content.
+    /// The content sticky key (`StickyEvents.contentKey`) that places a
+    /// sticky event in an ephemeral map (MSC4354 addendum). Read from
+    /// decrypted content.
     public var stickyKey: String? {
-        content["sticky_key"]?.stringValue
+        content[StickyEvents.contentKey]?.stringValue
     }
 
     /// The event timestamp as a `Date`.

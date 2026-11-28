@@ -20,6 +20,8 @@ struct RTCCallAvailabilityTests {
         (allFlags, false, false),
         (allFlags.merging(["org.matrix.msc4195.stable": false]) { $1 }, true, false),
         (allFlags.filter { $0.key != "org.matrix.msc4140.stable" }, true, false),
+        // Stable MatrixRTC without sticky events: memberships never stick.
+        (allFlags.filter { $0.key != "org.matrix.msc4354" }, true, false),
         ([String: Bool](), true, false),
     ])
     func serverSupport(_ flags: [String: Bool], _ delayedEnabled: Bool, _ expected: Bool) {

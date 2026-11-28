@@ -1241,7 +1241,7 @@ struct FacadeComplianceTests {
                 userId: bobUser, deviceId: DeviceId("BOB"))
             try await bobOlm.ensureKeys()
             let delayId = try await client.scheduleEncryptedDelayedEvent(
-                roomId, ["sticky_key": AnyCodable.string("m1")],
+                roomId, ["msc4354_sticky_key": AnyCodable.string("m1")],
                 eventType: "m.rtc.member", delayMs: 30_000, stickyDurationMs: 3_600_000)
             let record = try #require(await world.stableDelayedEvent(delayId))
             // The server only ever sees the envelope; the inner type and
@@ -1249,7 +1249,7 @@ struct FacadeComplianceTests {
             #expect(record.type == "m.room.encrypted")
             #expect(record.content["ciphertext"]?.stringValue != nil)
             #expect(record.content["device_id"] == .string("ALICEDEVICE"))
-            #expect(record.content["sticky_key"] == nil)
+            #expect(record.content["msc4354_sticky_key"] == nil)
             #expect(record.stickyDurationMs == 3_600_000)
             #expect(!(await world.recordedToDeviceSends()).isEmpty)
             try? await client.transport.shutdown()

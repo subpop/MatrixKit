@@ -5,12 +5,15 @@ import MatrixKit
 public enum RTCServerSupport {
     /// `unstable_features` flags servers advertise once the stable
     /// MatrixRTC, LiveKit, and delayed-event endpoints are available, until
-    /// a spec release includes them. MSC4354 (sticky events) is a
-    /// dependency of MSC4143, so stable MatrixRTC implies it.
+    /// a spec release includes them. Memberships are sticky events
+    /// (MSC4354), which define only the unstable flag (see
+    /// `StickyEvents`); a server can offer stable MatrixRTC without them,
+    /// and calls would then have no members to share media keys with.
     public static let requiredFlags = [
         "org.matrix.msc4143.stable",
         "org.matrix.msc4195.stable",
         "org.matrix.msc4140.stable",
+        StickyEvents.unstableFeature,
     ]
 
     /// All flags advertised, and delayed events enabled by the

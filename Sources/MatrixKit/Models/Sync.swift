@@ -134,7 +134,7 @@ public struct JoinedRoomSync: Hashable, Sendable, Codable {
         case accountData = "account_data"
         case unreadNotifications = "unread_notifications"
         case summary
-        case sticky
+        case sticky = "msc4354_sticky"  // StickyEvents.syncSection
     }
 }
 

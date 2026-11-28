@@ -31,7 +31,7 @@ struct RTCSessionResolverTests {
         var content: [String: AnyCodable] = [
             "slot_id": .string(slotId),
             "member": .object(["id": .string(memberId), "membership": .string(membership)]),
-            "sticky_key": .string(memberId),
+            "msc4354_sticky_key": .string(memberId),
         ]
         if membership == "join" { content["application"] = .object(["type": .string(app)]) }
         let event = MessageEvent(
