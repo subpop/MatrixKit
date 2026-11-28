@@ -7,4 +7,6 @@ import os
 enum MatrixRTCLog {
     /// `m.per_member` media key distribution (`RTCEncryption`).
     static let encryption = Logger(subsystem: "app.subpop.MatrixKit", category: "RTCEncryption")
+    /// Which `m.rtc.member` events count as joined (`RTCSessionResolver`).
+    static let session = Logger(subsystem: "app.subpop.MatrixKit", category: "RTCSession")
 }

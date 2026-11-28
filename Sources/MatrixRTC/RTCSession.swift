@@ -92,13 +92,22 @@ public enum RTCSessionResolver {
             for entry in memberEntries {
                 guard
                     entry.key.type == RTCIdentifier.memberEventType,
-                    entry.isSticky(at: now),
                     let member = RTCMember(content: entry.event.content),
-                    member.membership == .join,
-                    member.slotId == slotId,
-                    member.application?.type == slotApplication,
-                    !roomIsEncrypted || entry.event.encryptionInfo != nil
+                    member.membership == .join
                 else { continue }
+                // A join that doesn't count is the usual reason peers
+                // never receive each other's keys, so say why.
+                let excluded: String? =
+                    if !entry.isSticky(at: now) { "no longer sticky" }
+                    else if member.slotId != slotId { "different slot" }
+                    else if member.application?.type != slotApplication { "different application" }
+                    else if roomIsEncrypted, entry.event.encryptionInfo == nil { "not encrypted in an encrypted room" }
+                    else { nil }
+                if let excluded {
+                    MatrixRTCLog.session.info(
+                        "Membership not counted: \(excluded, privacy: .public) user=\(entry.key.sender.value, privacy: .private(mask: .hash)) event=\(entry.event.eventId.value, privacy: .private(mask: .hash))")
+                    continue
+                }
                 switch membership(entry.key.sender) {
                 case .join:
                     members.append(RTCJoinedMember(
@@ -106,12 +115,18 @@ public enum RTCSessionResolver {
                         eventId: entry.event.eventId, expiresAt: entry.expiresAt,
                         encryptionInfo: entry.event.encryptionInfo))
                 case nil:
+                    MatrixRTCLog.session.info(
+                        "Membership pending: sender's room membership unknown user=\(entry.key.sender.value, privacy: .private(mask: .hash))")
                     unknown.insert(entry.key.sender)
                 default:
+                    MatrixRTCLog.session.info(
+                        "Membership not counted: sender not joined to the room user=\(entry.key.sender.value, privacy: .private(mask: .hash))")
                     continue
                 }
             }
         }
+        MatrixRTCLog.session.info(
+            "Resolved session entries=\(memberEntries.count, privacy: .public) members=\(members.count, privacy: .public) slotJoinable=\(isJoinable, privacy: .public) encryptedRoom=\(roomIsEncrypted, privacy: .public)")
         members.sort {
             ($0.sender.value, $0.member.memberId) < ($1.sender.value, $1.member.memberId)
         }
