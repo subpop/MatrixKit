@@ -23,11 +23,23 @@ public struct RoomPowerLevelSettings: Hashable, Sendable {
     public var roomTopic: Int
     /// `m.room.avatar` threshold (default 50).
     public var roomAvatar: Int
+    /// `m.rtc.slot` override (opening and closing call slots); `nil`
+    /// inherits `stateDefault`.
+    public var rtcSlot: Int?
+    /// `m.rtc.member` override (joining calls); `nil` inherits
+    /// `eventsDefault`.
+    public var rtcMember: Int?
+
+    /// Effective `m.rtc.slot` threshold.
+    public var effectiveRTCSlot: Int { rtcSlot ?? stateDefault }
+    /// Effective `m.rtc.member` threshold.
+    public var effectiveRTCMember: Int { rtcMember ?? eventsDefault }
 
     public init(
         ban: Int = 50, kick: Int = 50, invite: Int = 0, redact: Int = 50,
         eventsDefault: Int = 0, stateDefault: Int = 50, usersDefault: Int = 0,
-        roomName: Int = 50, roomTopic: Int = 50, roomAvatar: Int = 50
+        roomName: Int = 50, roomTopic: Int = 50, roomAvatar: Int = 50,
+        rtcSlot: Int? = nil, rtcMember: Int? = nil
     ) {
         self.ban = ban
         self.kick = kick
@@ -39,6 +51,8 @@ public struct RoomPowerLevelSettings: Hashable, Sendable {
         self.roomName = roomName
         self.roomTopic = roomTopic
         self.roomAvatar = roomAvatar
+        self.rtcSlot = rtcSlot
+        self.rtcMember = rtcMember
     }
 
     /// Parse thresholds from an `m.room.power_levels` content dict.
@@ -54,7 +68,9 @@ public struct RoomPowerLevelSettings: Hashable, Sendable {
             usersDefault: content["users_default"]?.intValue ?? 0,
             roomName: events["m.room.name"]?.intValue ?? 50,
             roomTopic: events["m.room.topic"]?.intValue ?? 50,
-            roomAvatar: events["m.room.avatar"]?.intValue ?? 50)
+            roomAvatar: events["m.room.avatar"]?.intValue ?? 50,
+            rtcSlot: events["m.rtc.slot"]?.intValue,
+            rtcMember: events["m.rtc.member"]?.intValue)
     }
 
     /// Overwrite the threshold keys of a power-levels content dict,
@@ -72,6 +88,9 @@ public struct RoomPowerLevelSettings: Hashable, Sendable {
         events["m.room.name"] = .int(roomName)
         events["m.room.topic"] = .int(roomTopic)
         events["m.room.avatar"] = .int(roomAvatar)
+        // Calls stay on the defaults until an override is chosen.
+        if let rtcSlot { events["m.rtc.slot"] = .int(rtcSlot) }
+        if let rtcMember { events["m.rtc.member"] = .int(rtcMember) }
         content["events"] = .object(events)
         return content
     }
