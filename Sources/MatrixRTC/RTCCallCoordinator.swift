@@ -143,6 +143,10 @@ public actor RTCCallCoordinator {
     private var expiryTask: Task<Void, Never>?
     private var continuations: [AsyncStream<RTCCallEvent>.Continuation] = []
     private var ended = false
+    /// Whether our membership has appeared in a resolved session yet, and
+    /// whether its later disappearance was reported.
+    private var ownMembershipSeen = false
+    private var ownMembershipMissingReported = false
 
     public init(
         configuration: Configuration, source: any RTCSessionSource,
@@ -278,6 +282,15 @@ public actor RTCCallCoordinator {
         let roomIsEncrypted = await source.isEncrypted(roomId: configuration.roomId)
         await membership.slotDidChange(session, roomIsEncrypted: roomIsEncrypted)
         guard await membership.state == .joined else { return }
+        // A delegated delayed leave fires without this client noticing:
+        // peers drop us while we still consider ourselves joined.
+        if session.members.contains(where: { $0.member.memberId == ownMemberId }) {
+            ownMembershipSeen = true
+        } else if ownMembershipSeen, !ownMembershipMissingReported, session.isJoinable {
+            ownMembershipMissingReported = true
+            MatrixRTCLog.membership.error(
+                "Own membership no longer in the session (its delayed leave probably fired) member=\(ownMemberId, privacy: .private(mask: .hash))")
+        }
         await encryption?.membersChanged(session.members)
         try? await authorize(members: session.members, ownMemberId: ownMemberId, required: false)
         publishSnapshot(members: session.members, ownMemberId: ownMemberId)

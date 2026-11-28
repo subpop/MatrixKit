@@ -214,7 +214,7 @@ public actor RTCSlotMembership {
             delayMs: delegation?.delayMs ?? timing.leaveDelayMs)
         lastRestart = now()
         do {
-            try await sendMember(member)
+            try await sendMember(member, purpose: "join")
         } catch {
             if let leaveDelayId {
                 try? await transport.performDelayedAction(.cancel, delayId: leaveDelayId)
@@ -227,6 +227,8 @@ public actor RTCSlotMembership {
         if let delegation, let delayId = leaveDelayId {
             await delegateOrFallBack(delegation, delayId: delayId)
         }
+        MatrixRTCLog.membership.info(
+            "Joined delayedLeave=\(self.isDelegated ? "delegated to the homeserver" : "restarted by this client", privacy: .public) member=\(self.member.memberId, privacy: .private(mask: .hash))")
         emit(.joined(memberId: member.memberId))
         startKeepAlive()
     }
@@ -247,7 +249,10 @@ public actor RTCSlotMembership {
             try await delegation.delegate(member.memberId, delayId)
             isDelegated = true
             return
-        } catch {}
+        } catch {
+            MatrixRTCLog.membership.error(
+                "Delayed leave delegation declined, falling back to client restarts: \(error.localizedDescription, privacy: .public)")
+        }
         guard let shortId = try? await scheduleDelayedLeave(delayMs: timing.leaveDelayMs) else {
             return
         }
@@ -264,7 +269,7 @@ public actor RTCSlotMembership {
         guard state == .joined else { return }
         if let application { member.application = application }
         if let transports { member.transports = transports }
-        try await sendMember(member)
+        try await sendMember(member, purpose: "update")
         restartRefreshTimer()
     }
 
@@ -280,7 +285,7 @@ public actor RTCSlotMembership {
         let leaving = member.leaving(reason: reason)
         defer { finish(.left(memberId: member.memberId, code: reason.code)) }
         do {
-            try await sendMember(leaving)
+            try await sendMember(leaving, purpose: "leave (\(reason.code))")
         } catch {
             if let leaveDelayId {
                 try? await transport.performDelayedAction(.send, delayId: leaveDelayId)
@@ -326,6 +331,8 @@ public actor RTCSlotMembership {
         } catch MatrixError.conflict {
             lose(reason: "Delayed leave already sent or cancelled")
         } catch {
+            MatrixRTCLog.membership.error(
+                "Delayed leave restart failed, will retry: \(error.localizedDescription, privacy: .public)")
             let delay = TimeInterval(timing.leaveDelayMs) / 1000
             if let lastRestart, now().timeIntervalSince(lastRestart) >= delay {
                 lose(reason: "Delayed leave not restarted within its delay")
@@ -339,7 +346,7 @@ public actor RTCSlotMembership {
     func refreshMembership() async {
         guard state == .joined else { return }
         do {
-            try await sendMember(member)
+            try await sendMember(member, purpose: "refresh")
         } catch {
             let sticky = TimeInterval(timing.stickyDurationMs) / 1000
             if let lastMemberSend, now().timeIntervalSince(lastMemberSend) >= sticky {
@@ -384,6 +391,8 @@ public actor RTCSlotMembership {
 
     private func lose(reason: String) {
         guard state == .joined else { return }
+        MatrixRTCLog.membership.error(
+            "Membership lost: \(reason, privacy: .public) member=\(self.member.memberId, privacy: .private(mask: .hash))")
         stopKeepAlive()
         state = .ended
         leaveDelayId = nil
@@ -395,13 +404,21 @@ public actor RTCSlotMembership {
     /// Send a member event, at least 1 ms after the previous one: MSC4354
     /// tie-breaks same-millisecond events by event ID, which could let an
     /// older event win.
-    private func sendMember(_ member: RTCMember) async throws {
+    private func sendMember(_ member: RTCMember, purpose: String) async throws {
         if let lastSend, ContinuousClock.now - lastSend < .milliseconds(2) {
             try await Task.sleep(for: .milliseconds(2))
         }
-        try await transport.sendMemberEvent(
-            roomId: roomId, content: member.content, encrypted: encrypted,
-            stickyDurationMs: timing.stickyDurationMs)
+        do {
+            try await transport.sendMemberEvent(
+                roomId: roomId, content: member.content, encrypted: encrypted,
+                stickyDurationMs: timing.stickyDurationMs)
+        } catch {
+            MatrixRTCLog.membership.error(
+                "Membership send failed purpose=\(purpose, privacy: .public): \(error.localizedDescription, privacy: .public)")
+            throw error
+        }
+        MatrixRTCLog.membership.info(
+            "Membership sent purpose=\(purpose, privacy: .public) member=\(member.memberId, privacy: .private(mask: .hash))")
         lastSend = .now
         lastMemberSend = now()
     }

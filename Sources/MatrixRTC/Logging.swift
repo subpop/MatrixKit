@@ -9,4 +9,7 @@ enum MatrixRTCLog {
     static let encryption = Logger(subsystem: "app.subpop.MatrixKit", category: "RTCEncryption")
     /// Which `m.rtc.member` events count as joined (`RTCSessionResolver`).
     static let session = Logger(subsystem: "app.subpop.MatrixKit", category: "RTCSession")
+    /// Our own membership: sends, delayed-leave upkeep, and losses
+    /// (`RTCSlotMembership`, `RTCCallCoordinator`).
+    static let membership = Logger(subsystem: "app.subpop.MatrixKit", category: "RTCMembership")
 }
