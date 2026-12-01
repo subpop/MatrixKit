@@ -152,6 +152,55 @@ struct SlidingSyncComplianceTests {
         }
     }
 
+    @Test("A room subscription interrupts the current long poll")
+    func subscriptionInterruptsLongPoll() async throws {
+        try await withHarness { harness in
+            let world = await harness.world
+            let roomId = RoomId(unchecked: "!typing:test")
+            await world.stageMessage(roomId: roomId.value, body: "typing room")
+            let (roomState, _, _) = await harness.roomStateClient()
+            try await roomState.sendTyping(
+                roomId, userId: UserId(unchecked: "@bob:test"), typing: true)
+
+            await world.holdNextSlidingResponse()
+            let (sliding, _, _) = await harness.slidingSyncClient()
+            let stream = try await sliding.start(
+                lists: [:], syncTimeoutMs: 30_000)
+            await world.waitForHeldSlidingResponse()
+
+            await sliding.subscribe(roomId, timelineLimit: 50)
+            await waitUntil("subscription sent on a replacement request") {
+                await harness.requests.filter {
+                    $0.method == "POST"
+                        && $0.path == SlidingSyncClient.defaultEndpointPath
+                }.count >= 2
+            }
+            let requests = await harness.requests.filter {
+                $0.method == "POST"
+                    && $0.path == SlidingSyncClient.defaultEndpointPath
+            }
+            guard requests.count >= 2 else {
+                await world.releaseHeldSlidingResponse()
+                await sliding.stop()
+                #expect(Bool(false), "subscription did not interrupt the long poll")
+                return
+            }
+            let replacement = try? JSONDecoder().decode(
+                SlidingSyncRequest.self, from: requests[1].body)
+            #expect(replacement?.roomSubscriptions[roomId.value]?.timelineLimit == 50)
+
+            await world.releaseHeldSlidingResponse()
+            var iterator = stream.makeAsyncIterator()
+            let delta = await iterator.next()
+            let typing = delta?.joined[roomId]?.ephemeral.first
+            #expect(typing?.type == "m.typing")
+            #expect(
+                typing?.content["user_ids"]?.arrayValue?.compactMap(\.stringValue)
+                    == ["@bob:test"])
+            await sliding.stop()
+        }
+    }
+
     @Test("Sliding sync rejects invalid sessions without network")
     func slidingGuards() async {
         let transport = MatrixTransport(homeserver: URL(string: "https://example.com")!)

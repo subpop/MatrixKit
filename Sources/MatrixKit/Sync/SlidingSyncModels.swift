@@ -585,8 +585,9 @@ public enum SlidingSyncResponseParser {
     }
 
     /// Parse the typing extension (MSC4508): room ID to currently
-    /// typing users. Latest-state semantics — each entry replaces the
-    /// client's previous typing state for that room.
+    /// typing users. Accept both bare content and event-wrapped payloads.
+    /// Latest-state semantics — each entry replaces the client's previous
+    /// typing state for that room.
     static func typing(
         in extensions: [String: AnyCodable]?
     ) -> [(roomId: String, userIds: [UserId])] {
@@ -594,8 +595,9 @@ public enum SlidingSyncResponseParser {
             let rooms = extensions?["typing"]?.objectValue?["rooms"]?.objectValue
         else { return [] }
         return rooms.compactMap { roomId, update in
+            let content = update.objectValue?["content"]?.objectValue ?? update.objectValue
             guard
-                let userIds = update.objectValue?["user_ids"]?.arrayValue?
+                let userIds = content?["user_ids"]?.arrayValue?
                     .compactMap({ $0.stringValue.map(UserId.init(unchecked:)) })
             else { return nil }
             return (roomId, userIds)

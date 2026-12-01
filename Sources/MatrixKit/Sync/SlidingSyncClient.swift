@@ -45,7 +45,9 @@ public actor SlidingSyncClient {
     private var connId = ""
     private var currentPos: String?
     private var requestInFlight = false
+    private var activeRequest: (id: UUID, task: Task<SyncDelta, any Error>)?
     private var generation = 0
+    private var requestConfigRevision = 0
     /// To-device stream position. Tracked separately from `pos`;
     /// only advances while E2EE extensions are enabled.
     private var toDeviceSince: String?
@@ -97,7 +99,9 @@ public actor SlidingSyncClient {
         syncTimeoutMs: Int = 30_000
     ) async throws(MatrixError) -> AsyncStream<SyncDelta> {
         guard await session.isValid else { throw .notAuthenticated }
+        let previousRequest = activeRequest?.task
         stop()
+        if let previousRequest { _ = try? await previousRequest.value }
         connId = UUID().uuidString
         currentPos = nil
         self.lists = lists
@@ -113,12 +117,18 @@ public actor SlidingSyncClient {
             defer { continuation.finish() }
             var backoffSeconds = 1
             while !Task.isCancelled {
+                let request = self.beginRequest(timeoutMs: syncTimeoutMs)
                 do {
-                    let delta = try await self.requestOnce(timeoutMs: syncTimeoutMs)
+                    let delta = try await request.task.value
+                    self.finishRequest(id: request.id)
+                    guard !Task.isCancelled else { break }
+                    guard self.hasRequestConfigRevision(request.revision) else { continue }
                     backoffSeconds = 1
                     continuation.yield(delta)
                 } catch let error as MatrixError {
+                    self.finishRequest(id: request.id)
                     if Task.isCancelled { break }
+                    guard self.hasRequestConfigRevision(request.revision) else { continue }
                     let isFatal: Bool
                     switch error {
                     case .unknownToken, .notAuthenticated:
@@ -136,7 +146,10 @@ public actor SlidingSyncClient {
                     try? await Task.sleep(for: .seconds(backoffSeconds))
                     backoffSeconds = min(backoffSeconds * 2, 30)
                 } catch {
-                    // Unreachable: transport only throws MatrixError.
+                    self.finishRequest(id: request.id)
+                    if Task.isCancelled { break }
+                    guard self.hasRequestConfigRevision(request.revision) else { continue }
+                    // The request task can also surface cancellation errors.
                     MatrixKitLog.slidingSync.error(
                         "Unexpected sliding sync error: \(error, privacy: .public)")
                     break
@@ -155,36 +168,79 @@ public actor SlidingSyncClient {
         syncTimeoutMs: Int = 30_000
     ) async throws(MatrixError) -> SyncDelta {
         guard await session.isValid else { throw .notAuthenticated }
-        if let lists { self.lists = lists }
-        if let subscriptions { self.subscriptions = subscriptions }
+        var configChanged = false
+        if let lists, self.lists != lists {
+            self.lists = lists
+            configChanged = true
+        }
+        if let subscriptions, self.subscriptions != subscriptions {
+            self.subscriptions = subscriptions
+            pendingUnsubscriptions.removeAll()
+            configChanged = true
+        }
+        if configChanged { requestConfigurationChanged() }
         return try await requestOnce(timeoutMs: syncTimeoutMs)
     }
 
-    /// Subscribe to a room; takes effect on the next request.
+    /// Subscribe to a room. Interrupts an in-flight long poll so the
+    /// subscription is sent on the next request.
     public func subscribe(
         _ roomId: RoomId,
         requiredState: [[String]]? = nil,
         timelineLimit: Int = 10
     ) {
-        subscriptions[roomId] = SlidingSyncRoomSubscription(
+        let subscription = SlidingSyncRoomSubscription(
             requiredState: requiredState, timelineLimit: timelineLimit)
+        let changed = subscriptions[roomId] != subscription
+            || pendingUnsubscriptions.contains(roomId)
+        subscriptions[roomId] = subscription
         pendingUnsubscriptions.remove(roomId)
+        if changed { requestConfigurationChanged() }
     }
 
-    /// Drop a room subscription; takes effect on the next request.
+    /// Drop a room subscription. Interrupts an in-flight long poll so the
+    /// removal is sent on the next request.
     public func unsubscribe(_ roomId: RoomId) {
-        subscriptions.removeValue(forKey: roomId)
+        let changed = subscriptions.removeValue(forKey: roomId) != nil
+            || !pendingUnsubscriptions.contains(roomId)
         pendingUnsubscriptions.insert(roomId)
+        if changed { requestConfigurationChanged() }
     }
 
     /// Stop the loop and finish the stream.
     public func stop() {
         generation += 1
+        activeRequest?.task.cancel()
+        activeRequest = nil
         currentTask?.cancel()
         currentTask = nil
     }
 
     // MARK: - Internals
+
+    private func beginRequest(
+        timeoutMs: Int
+    ) -> (revision: Int, id: UUID, task: Task<SyncDelta, any Error>) {
+        let id = UUID()
+        let task = Task { try await self.requestOnce(timeoutMs: timeoutMs) }
+        activeRequest = (id, task)
+        return (requestConfigRevision, id, task)
+    }
+
+    private func finishRequest(id: UUID) {
+        if activeRequest?.id == id {
+            activeRequest = nil
+        }
+    }
+
+    private func hasRequestConfigRevision(_ revision: Int) -> Bool {
+        revision == requestConfigRevision
+    }
+
+    private func requestConfigurationChanged() {
+        requestConfigRevision += 1
+        activeRequest?.task.cancel()
+    }
 
     /// Build the next request body from the current `pos`, lists, and
     /// subscriptions. Internal for testability (no network involved).

@@ -285,6 +285,26 @@ struct SlidingSyncResponseParserTests {
         #expect(joined.ephemeral.count == 1)
         #expect(joined.timeline.isEmpty)
     }
+
+    @Test("Parses event-wrapped typing extension payloads")
+    func parseEventWrappedTyping() throws {
+        let response = try JSONDecoder().decode(
+            SlidingSyncResponse.self,
+            from: Data(#"""
+                {"pos": "7", "extensions": {"typing": {"rooms": {
+                    "!room:example.com": {
+                        "type": "m.typing",
+                        "content": {"user_ids": ["@alice:example.com"]}
+                    }
+                }}}}
+                """#.utf8))
+        let delta = SlidingSyncResponseParser.parse(response)
+        let roomId = RoomId(unchecked: "!room:example.com")
+        let joined = try #require(delta.joined[roomId])
+        let typing = try #require(joined.ephemeral.first(where: { $0.type == "m.typing" }))
+        #expect(typing.content["user_ids"]?.arrayValue?.compactMap { $0.stringValue }
+            == ["@alice:example.com"])
+    }
 }
 
 @Suite("SlidingSyncClient")

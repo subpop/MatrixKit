@@ -1029,8 +1029,43 @@ public actor HarnessWorld {
 
     private var slidingCounter = 0
     private var slidingToDeviceBatch = 0
+    private var holdNextSlidingSyncResponse = false
+    private var isSlidingSyncResponseHeld = false
+    private var slidingSyncResponseGate: CheckedContinuation<Void, Never>?
+    private var slidingSyncResponseHeldWaiter: CheckedContinuation<Void, Never>?
 
-    public func handleSlidingSync() -> HarnessResponse {
+    /// Park the next sliding-sync response until explicitly released.
+    public func holdNextSlidingResponse() {
+        holdNextSlidingSyncResponse = true
+    }
+
+    /// Wait until the parked sliding-sync request reaches the world.
+    public func waitForHeldSlidingResponse() async {
+        guard !isSlidingSyncResponseHeld else { return }
+        await withCheckedContinuation { continuation in
+            slidingSyncResponseHeldWaiter = continuation
+        }
+    }
+
+    /// Release the response parked by `holdNextSlidingResponse()`.
+    public func releaseHeldSlidingResponse() {
+        slidingSyncResponseGate?.resume()
+        slidingSyncResponseGate = nil
+        isSlidingSyncResponseHeld = false
+    }
+
+    public func handleSlidingSync() async -> HarnessResponse {
+        if holdNextSlidingSyncResponse {
+            holdNextSlidingSyncResponse = false
+            isSlidingSyncResponseHeld = true
+            await withCheckedContinuation { continuation in
+                slidingSyncResponseGate = continuation
+                slidingSyncResponseHeldWaiter?.resume()
+                slidingSyncResponseHeldWaiter = nil
+            }
+            isSlidingSyncResponseHeld = false
+            slidingSyncResponseGate = nil
+        }
         slidingCounter += 1
         var rooms: [String: SlidingSyncRoom] = [:]
         for (roomId, room) in worldRooms {
