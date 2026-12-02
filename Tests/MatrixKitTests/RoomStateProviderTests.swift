@@ -206,6 +206,49 @@ struct RoomStateProviderTests {
         }
     }
 
+    @Test("Editable spaces recognize room v12 creator power")
+    func editableSpacesRoomV12Creator() async throws {
+        try await withHarness { harness in
+            let container = try MatrixStore.makeInMemory()
+            let writer = MatrixStoreWriter(modelContainer: container)
+            let adapter = NormalizedRoomStateProvider(
+                modelContainer: container, writer: writer)
+            let (_, session, transport) = await harness.spacesClient()
+            let spaces = SpacesClient(
+                transport: transport, session: session, provider: adapter)
+            let spaceId = RoomId(unchecked: "!space-v12:x")
+            try await writer.apply(SyncDelta(
+                nextBatch: BatchToken("s1"),
+                joined: [spaceId: JoinedRoomDelta(state: [
+                    memberStateEvent(
+                        "@alice:test", membership: "join", id: "$m"),
+                    stateEvent(
+                        type: "m.room.create",
+                        sender: "@alice:test",
+                        id: "$c",
+                        content: [
+                            "type": .string("m.space"),
+                            "room_version": .string("12"),
+                        ]),
+                    stateEvent(
+                        type: "m.room.power_levels",
+                        sender: "@alice:test",
+                        id: "$pl",
+                        content: [
+                            "users_default": .int(0),
+                            "state_default": .int(100),
+                        ]),
+                ])]))
+
+            let editable = try await spaces.editableSpaces()
+            #expect(editable.map(\.roomId) == [spaceId])
+            let stateFetches = await harness.requests.filter {
+                $0.method == "GET" && $0.path.contains("/state")
+            }
+            #expect(stateFetches.isEmpty)
+        }
+    }
+
     @Test("Room permissions use synced state without a full-state request")
     func roomPermissionsUseSyncedState() async throws {
         try await withHarness { harness in

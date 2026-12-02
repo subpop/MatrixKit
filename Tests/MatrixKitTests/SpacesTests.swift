@@ -263,6 +263,20 @@ struct SpacesTests {
             knownPowerLevels: c.power?.levels) == c.expected)
     }
 
+    @Test("Room v12 creator power validates a parent claim")
+    func isValidParentForRoomV12Creator() {
+        let creator = UserId(unchecked: "@creator:x")
+        #expect(SpacesClient.isValidParent(
+            roomId: RoomId(unchecked: "!room:x"),
+            sender: creator,
+            parentSpaceId: RoomId(unchecked: "!space:x"),
+            knownChildIds: [],
+            knownIsSpace: true,
+            knownPowerLevels: nil,
+            knownCreateEventSender: creator,
+            knownCreateEventContent: ["room_version": .string("12")]))
+    }
+
     @Test("Child management needs the state threshold", arguments: [
         (PowerFixture.managers, "@admin:x", true),
         (PowerFixture.managers, "@mod:x", true),

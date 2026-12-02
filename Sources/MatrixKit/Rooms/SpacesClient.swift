@@ -238,6 +238,8 @@ public actor SpacesClient {
             var childIds = Set<RoomId>()
             var isSpace = false
             var powerLevels: [String: AnyCodable]?
+            var createEventSender: UserId?
+            var createEventContent: [String: AnyCodable]?
             if let known = await provider?.roomState(parent) ?? nil {
                 childIds = known.spaceChildren
                 isSpace = known.isSpace
@@ -245,8 +247,10 @@ public actor SpacesClient {
             if !isSpace || !childIds.contains(roomId) {
                 do {
                     let parentState = try await roomState.getState(parent)
-                    isSpace = parentState.first { $0.type == "m.room.create" }?
-                        .content["type"]?.stringValue == "m.space"
+                    let createEvent = parentState.first { $0.type == "m.room.create" }
+                    isSpace = createEvent?.content["type"]?.stringValue == "m.space"
+                    createEventSender = createEvent?.sender
+                    createEventContent = createEvent?.content
                     childIds = Set(parentState.compactMap {
                         guard
                             $0.type == "m.space.child",
@@ -265,7 +269,9 @@ public actor SpacesClient {
                 parentSpaceId: parent,
                 knownChildIds: childIds,
                 knownIsSpace: isSpace,
-                knownPowerLevels: powerLevels) {
+                knownPowerLevels: powerLevels,
+                knownCreateEventSender: createEventSender,
+                knownCreateEventContent: createEventContent) {
                 result.insert(parent)
             }
         }
@@ -281,37 +287,52 @@ public actor SpacesClient {
         parentSpaceId: RoomId,
         knownChildIds: Set<RoomId>,
         knownIsSpace: Bool,
-        knownPowerLevels: [String: AnyCodable]?
+        knownPowerLevels: [String: AnyCodable]?,
+        knownCreateEventSender: UserId? = nil,
+        knownCreateEventContent: [String: AnyCodable]? = nil
     ) -> Bool {
         guard knownIsSpace else { return false }
         if knownChildIds.contains(roomId) { return true }
-        guard let knownPowerLevels else { return false }
-        return canManageChildren(powerLevels: knownPowerLevels, userId: sender)
+        return canManageChildren(
+            powerLevels: knownPowerLevels,
+            createEventSender: knownCreateEventSender,
+            createEventContent: knownCreateEventContent,
+            userId: sender)
     }
 
     // MARK: - Editable spaces
 
-    /// Joined spaces where the local user may add or remove children
-    /// (power level suffices for `m.space.child` state events).
+    /// Joined spaces where the local user may add or remove children via
+    /// `m.space.child` power or room-version creator privileges.
     public func editableSpaces() async throws(MatrixError) -> [EditableSpace] {
         let userId = await session.userId
         var result: [EditableSpace] = []
         for spaceId in await provider?.spaceRoomIds() ?? [] {
             let cached = await provider?.roomState(spaceId) ?? nil
-            // Prefer the persisted power levels — `canManageChildren`
-            // then needs no per-space `getState` network fan-out. Fall
-            // back to the network only when power levels were never
-            // captured (e.g. a freshly-joined space pre-sync).
-            let content: [String: AnyCodable]?
-            if let persisted = cached?.powerLevels {
-                content = persisted
+            // Prefer persisted state. Fall back to the network if power
+            // levels or creator metadata were never captured (e.g. a
+            // freshly-joined space pre-sync).
+            let fetchedState: [MessageEvent]?
+            if cached?.powerLevels == nil
+                || cached?.createEventSender == nil
+                || cached?.createEventContent == nil
+            {
+                fetchedState = try await roomState.getState(spaceId)
             } else {
-                let state = try await roomState.getState(spaceId)
-                content = state.first(where: { $0.type == "m.room.power_levels" })?.content
+                fetchedState = nil
             }
-            guard
-                let content,
-                Self.canManageChildren(powerLevels: content, userId: userId)
+            let content: [String: AnyCodable]?
+            content = cached?.powerLevels
+                ?? fetchedState?.first(where: { $0.type == "m.room.power_levels" })?.content
+            let createEventSender = cached?.createEventSender
+                ?? fetchedState?.first(where: { $0.type == "m.room.create" })?.sender
+            let createEventContent = cached?.createEventContent
+                ?? fetchedState?.first(where: { $0.type == "m.room.create" })?.content
+            guard Self.canManageChildren(
+                powerLevels: content,
+                createEventSender: createEventSender,
+                createEventContent: createEventContent,
+                userId: userId)
             else { continue }
             result.append(EditableSpace(
                 roomId: spaceId,
@@ -333,6 +354,26 @@ public actor SpacesClient {
         let required = powerLevels["events"]?.objectValue?["m.space.child"]?.intValue
             ?? powerLevels["state_default"]?.intValue ?? 50
         return level >= required
+    }
+
+    /// Whether `userId` may manage children under the room's effective
+    /// power, including room v12+ creator privileges.
+    nonisolated static func canManageChildren(
+        powerLevels: [String: AnyCodable]?,
+        createEventSender: UserId?,
+        createEventContent: [String: AnyCodable]?,
+        userId: UserId
+    ) -> Bool {
+        if let createEventSender, let createEventContent {
+            let (creators, creatorsInfinite) = RoomMemberDetails.creators(
+                sender: createEventSender,
+                createContent: createEventContent)
+            if creatorsInfinite && creators.contains(userId) {
+                return true
+            }
+        }
+        guard let powerLevels else { return false }
+        return canManageChildren(powerLevels: powerLevels, userId: userId)
     }
 
     // MARK: - Leave
