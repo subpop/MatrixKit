@@ -463,6 +463,33 @@ struct ObservableTimelineEventTests {
             expectedDescription: "Alice opened a real-time session"),
     ]
 
+    @Test("MatrixRTC invites and declines read as call events")
+    func rtcRinging() {
+        let invite = messageEvent(
+            type: "org.matrix.msc4075.rtc.notification",
+            content: ["slot_id": .string("m.call#room"), "msc4354_sticky_key": .string("m.call#room")])
+        #expect(ObservableTimelineEvent.make(from: invite, localUser: nil, members: membersFixture()).kind
+            == .callEvent(type: "org.matrix.msc4075.rtc.notification", description: "Alice called"))
+        let decline = messageEvent(type: "org.matrix.msc4310.rtc.decline")
+        #expect(ObservableTimelineEvent.make(from: decline, localUser: nil, members: membersFixture()).kind
+            == .callEvent(type: "org.matrix.msc4310.rtc.decline", description: "Alice declined the call"))
+    }
+
+    @Test("Withdrawn invites are hidden; invites are not")
+    func rtcInviteWithdrawalHidden() {
+        func event(_ id: String, _ content: [String: AnyCodable]) -> MessageEvent {
+            MessageEvent(
+                type: "org.matrix.msc4075.rtc.notification", eventId: EventId(unchecked: id),
+                sender: UserId(unchecked: "@alice:x"), originServerTs: 1_700_000_000_000, content: content)
+        }
+        let invite = event("$invite", [
+            "slot_id": .string("m.call#room"), "msc4354_sticky_key": .string("m.call#room"),
+        ])
+        let withdrawal = event("$withdrawal", ["msc4354_sticky_key": .string("m.call#room")])
+        let rendered = ObservableTimelineEvent.render([invite, withdrawal], members: membersFixture())
+        #expect(rendered.map(\.eventId) == [EventId(unchecked: "$invite")])
+    }
+
     @Test("MatrixRTC slot changes describe calls being enabled or turned off", arguments: rtcSlotCases)
     func rtcSlot(row: RTCSlotCase) {
         let event = messageEvent(type: "m.rtc.slot", stateKey: row.stateKey, content: row.content)

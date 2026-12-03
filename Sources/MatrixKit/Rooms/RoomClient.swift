@@ -460,7 +460,7 @@ public actor RoomClient {
                 .roomServerACL, .sticker, .pollStart, .pollResponse, .pollEnd,
                 .roomEncrypted, .callInvite, .callAnswer, .callHangup, .callReject,
                 .callCandidates, .callNegotiate, .callSelectAnswer,
-                .callSDPStreamMetadataChanged, .callMember, .rtcSlot, .rtcMember,
+                .callSDPStreamMetadataChanged, .callMember, .rtcSlot, .rtcMember, .rtcInvite, .rtcDecline,
                 .redaction, .reaction, .typing, .receipt, .presence, .fullyRead, .tag, .custom, .unknown:
                 break
             }

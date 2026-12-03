@@ -10,9 +10,9 @@ import MatrixKit
 /// spec version includes them.
 public enum RTCRinging {
     /// Invite event type (stable: `m.rtc.invite`).
-    public static let inviteEventType = "org.matrix.msc4075.rtc.notification"
+    public static let inviteEventType = EventType.rtcInvite.rawValue
     /// Decline event type (stable: `m.rtc.decline`).
-    public static let declineEventType = "org.matrix.msc4310.rtc.decline"
+    public static let declineEventType = EventType.rtcDecline.rawValue
     /// The longest an invite stays active, whatever its `lifetime` says.
     public static let maxLifetimeMs = 120_000
     /// The lifetime MSC4075 recommends for new invites.

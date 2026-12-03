@@ -13,11 +13,17 @@
     "%@ banned %@" : {
       "comment" : "Timeline description: a user banned another. Arguments: the moderator, the banned user."
     },
+    "%@ called" : {
+      "comment" : "Timeline description: a user rang others to join a call (a MatrixRTC invite). The argument is the user's name."
+    },
     "%@ changed their avatar" : {
       "comment" : "Timeline description: a user changed their profile picture. The argument is the user's name."
     },
     "%@ closed a real-time session" : {
       "comment" : "Timeline description: a user closed a non-call MatrixRTC session slot. The argument is the user's name."
+    },
+    "%@ declined the call" : {
+      "comment" : "Timeline description: a user declined a call they were rung for. The argument is the user's name."
     },
     "%@ enabled calls" : {
       "comment" : "Timeline description: a user turned on calls in the room. The argument is the user's name."

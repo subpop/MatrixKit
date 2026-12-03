@@ -328,6 +328,7 @@ public final class ObservableTimelineEvent {
             EventType(rawValue: $0.type) != .reaction
                 && EventType(rawValue: $0.type) != .redaction
                 && EventType(rawValue: $0.type) != .pollResponse
+                && !isInviteWithdrawal($0)
                 && !isEdit($0)
         }
         let rendered: [ObservableTimelineEvent] = visible.map { event in
@@ -732,6 +733,16 @@ public final class ObservableTimelineEvent {
                 type: event.type,
                 description: rtcMemberDescription(
                     for: event, name: displayName(for: event.sender)))
+        case .rtcInvite:
+            let name = displayName(for: event.sender)
+            return .callEvent(
+                type: event.type,
+                description: String(localized: "\(name) called", bundle: .module, comment: "Timeline description: a user rang others to join a call (a MatrixRTC invite). The argument is the user's name."))
+        case .rtcDecline:
+            let name = displayName(for: event.sender)
+            return .callEvent(
+                type: event.type,
+                description: String(localized: "\(name) declined the call", bundle: .module, comment: "Timeline description: a user declined a call they were rung for. The argument is the user's name."))
         case .callInvite, .callAnswer, .callHangup, .callReject:
             let name = displayName(for: event.sender)
             if let description = callDescription(for: EventType(rawValue: event.type), name: name) {
@@ -873,6 +884,14 @@ public final class ObservableTimelineEvent {
         case .callHangup, .callReject: String(localized: "\(name) ended the call", bundle: .module, comment: "Timeline description: a user ended or rejected a call. The argument is the user's name.")
         default: nil
         }
+    }
+
+    /// Whether `event` withdraws a MatrixRTC invite: an invite whose
+    /// content is empty apart from its sticky key. It only stops the
+    /// ringing, so like a redaction it isn't shown.
+    private static func isInviteWithdrawal(_ event: MessageEvent) -> Bool {
+        EventType(rawValue: event.type) == .rtcInvite
+            && event.content.keys.allSatisfy { $0 == StickyEvents.contentKey }
     }
 
     /// Whether a MatrixRTC event belongs to an `m.call` slot. Slot state
