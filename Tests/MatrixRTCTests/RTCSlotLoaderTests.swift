@@ -1,4 +1,5 @@
 import Foundation
+import Synchronization
 import Testing
 import MatrixKit
 import MatrixKitTesting
@@ -82,6 +83,45 @@ struct RTCSlotLoaderTests {
                 roomId: Self.room, slotId: CallApplication.slotId)
             #expect(contents[CallApplication.slotId] == Self.open)
             #expect(await slotRequests(harness) == 0)
+        }
+    }
+
+    /// A settable clock.
+    final class TestClock: Sendable {
+        private let date = Mutex(Date(timeIntervalSince1970: 1_700_000_000))
+        func advance(by seconds: TimeInterval) { date.withLock { $0.addTimeInterval(seconds) } }
+        var now: Date { date.withLock { $0 } }
+    }
+
+    @Test("A failed fetch is remembered briefly before retrying")
+    func remembersFailureBriefly() async throws {
+        try await withHarness { harness in
+            await harness.world.stageMessage(roomId: Self.room.value, body: "room shell")
+            let (roomState, _, _) = await harness.roomStateClient()
+            let path = "/_matrix/client/v3/rooms/\(Self.room.value.pathSegmentEncoded)/state/m.rtc.slot/"
+                + CallApplication.slotId.pathSegmentEncoded
+            func failNextFetch() async {
+                await harness.setOverride(
+                    method: "GET", path: path,
+                    response: .matrixError(code: "M_UNKNOWN", message: "boom", status: 500))
+            }
+            let clock = TestClock()
+            let loader = RTCSlotLoader(
+                roomState: roomState, store: MemoryStore(), now: { clock.now })
+            await failNextFetch()
+            for _ in 0..<3 {
+                await #expect(throws: MatrixError.self) {
+                    _ = try await loader.slotContents(roomId: Self.room, slotId: CallApplication.slotId)
+                }
+            }
+            #expect(await slotRequests(harness) == 1)
+            // Once the delay passes, the server is asked again.
+            clock.advance(by: RTCSlotLoader.failureRetryDelay)
+            await failNextFetch()
+            await #expect(throws: MatrixError.self) {
+                _ = try await loader.slotContents(roomId: Self.room, slotId: CallApplication.slotId)
+            }
+            #expect(await slotRequests(harness) == 2)
         }
     }
 
