@@ -57,7 +57,7 @@ public enum RTCPermissions {
     /// The user's effective level: unlimited for room v12+ creators,
     /// 100 for the creator of a room without power levels, else the
     /// power-levels value.
-    private static func level(
+    static func level(
         of user: UserId, _ powerLevels: [String: AnyCodable]?,
         _ createSender: UserId?, _ createContent: [String: AnyCodable]?
     ) -> Int {
