@@ -14,6 +14,10 @@ public actor SyncConnection {
     private let session: Session
     private var currentTask: Task<Void, Never>?
     private var lastSuccessfulResponseAtValue: Date?
+    /// Sent as `set_presence`, so syncing doesn't mark the user online
+    /// while they've chosen another presence. Nil leaves it to the server
+    /// (online).
+    private var presence: Presence?
 
     public init(transport: MatrixTransport, session: Session) {
         self.transport = transport
@@ -75,6 +79,7 @@ public actor SyncConnection {
                 var query: [String: String] = ["timeout": "\(syncTimeoutMs)"]
                 if let cursor { query["since"] = cursor }
                 if let filterJSON { query["filter"] = filterJSON }
+                if let presence = self.presence { query["set_presence"] = presence.rawValue }
                 do {
                     let token = await session.accessToken
                     guard !token.isEmpty else { throw MatrixError.notAuthenticated }
@@ -130,6 +135,7 @@ public actor SyncConnection {
         var query: [String: String] = ["timeout": "\(syncTimeoutMs)"]
         if let since { query["since"] = since.value }
         if let filterJSON { query["filter"] = filterJSON }
+        if let presence { query["set_presence"] = presence.rawValue }
         let response: SyncResponse = try await transport.send(
             .get, path: "/_matrix/client/v3/sync",
             query: query, accessToken: try await token(),
@@ -138,6 +144,12 @@ public actor SyncConnection {
         )
         recordSuccessfulResponse()
         return response
+    }
+
+    /// The presence syncing reports (`set_presence`), from the next
+    /// request on; nil for the server's default (online).
+    public func setPresence(_ presence: Presence?) {
+        self.presence = presence
     }
 
     /// Stop the loop and finish the stream.
