@@ -35,7 +35,8 @@ public actor MediaClient {
         let (status, body) = try await transport.sendBytes(
             .post, path: "/_matrix/media/v3/upload",
             query: query, bytes: data, contentType: mimeType,
-            accessToken: try await token(), onProgress: onProgress
+            accessToken: try await token(), onProgress: onProgress,
+            lane: .background
         )
         guard (200..<300).contains(status) else {
             throw await transport.failure(
@@ -60,14 +61,14 @@ public actor MediaClient {
         let (status, data) = try await transport.sendBytes(
             .get, path: "/_matrix/client/v1/media/config",
             bytes: Data(), contentType: "application/json",
-            accessToken: accessToken
+            accessToken: accessToken, lane: .background
         )
         var (finalStatus, finalData, path) = (status, data, "/_matrix/client/v1/media/config")
         if status == 404 {
             path = "/_matrix/media/v3/config"
             (finalStatus, finalData) = try await transport.sendBytes(
                 .get, path: path, bytes: Data(), contentType: "application/json",
-                accessToken: accessToken
+                accessToken: accessToken, lane: .background
             )
         }
         guard (200..<300).contains(finalStatus) else {
@@ -96,7 +97,7 @@ public actor MediaClient {
             path: "/_matrix/client/v1/media/download/\(encoded)",
             bytes: Data(), contentType: "application/octet-stream",
             accessToken: accessToken,
-            timeoutSeconds: timeoutSeconds
+            timeoutSeconds: timeoutSeconds, lane: .background
         )
         if status == 404 {
             (status, data) = try await transport.sendBytes(
@@ -104,7 +105,7 @@ public actor MediaClient {
                 path: "/_matrix/media/v3/download/\(encoded)",
                 bytes: Data(), contentType: "application/octet-stream",
                 accessToken: accessToken,
-                timeoutSeconds: timeoutSeconds
+                timeoutSeconds: timeoutSeconds, lane: .background
             )
         }
         guard (200..<300).contains(status) else {
@@ -134,7 +135,7 @@ public actor MediaClient {
             path: "/_matrix/client/v1/media/thumbnail/\(encoded)",
             query: query,
             bytes: Data(), contentType: "application/octet-stream",
-            accessToken: accessToken
+            accessToken: accessToken, lane: .background
         )
         if status == 404 {
             (status, data) = try await transport.sendBytes(
@@ -142,7 +143,7 @@ public actor MediaClient {
                 path: "/_matrix/media/v3/thumbnail/\(encoded)",
                 query: query,
                 bytes: Data(), contentType: "application/octet-stream",
-                accessToken: accessToken
+                accessToken: accessToken, lane: .background
             )
         }
         guard (200..<300).contains(status) else {

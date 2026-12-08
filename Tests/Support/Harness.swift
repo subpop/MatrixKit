@@ -39,9 +39,19 @@ public enum SpecViolation: Sendable, CustomStringConvertible {
 
 /// Request log, violation ledger, and one-shot response overrides.
 public actor HarnessRecorder {
+    private struct RequestGate {
+        let method: String
+        let path: String
+        var arrived = false
+        var releaseRequested = false
+        var release: CheckedContinuation<Void, Never>?
+        var arrivalWaiter: CheckedContinuation<Void, Never>?
+    }
+
     public private(set) var requests: [RecordedRequest] = []
     public private(set) var violations: [SpecViolation] = []
     private var overrides: [(method: String, path: String, response: HarnessResponse)] = []
+    private var requestGate: RequestGate?
 
     public init() {}
 
@@ -58,6 +68,47 @@ public actor HarnessRecorder {
     /// malformed-body tables without world support.
     public func setOverride(method: String, path: String, response: HarnessResponse) {
         overrides.append((method, path, response))
+    }
+
+    public func holdNextRequest(method: String, path: String) {
+        requestGate = RequestGate(method: method, path: path)
+    }
+
+    public func waitForHeldRequest() async {
+        guard var gate = requestGate, !gate.arrived else { return }
+        await withCheckedContinuation { continuation in
+            gate.arrivalWaiter = continuation
+            requestGate = gate
+        }
+    }
+
+    public func releaseHeldRequest() {
+        guard var gate = requestGate else { return }
+        gate.releaseRequested = true
+        gate.release?.resume()
+        gate.release = nil
+        requestGate = gate
+    }
+
+    func waitIfHeld(method: String, path: String) async {
+        guard var gate = requestGate, gate.method == method, gate.path == path else { return }
+        gate.arrived = true
+        gate.arrivalWaiter?.resume()
+        gate.arrivalWaiter = nil
+        if gate.releaseRequested {
+            requestGate = nil
+            return
+        }
+        requestGate = gate
+        await withCheckedContinuation { continuation in
+            guard var gate = requestGate else {
+                continuation.resume()
+                return
+            }
+            gate.release = continuation
+            requestGate = gate
+        }
+        requestGate = nil
     }
 
     func takeOverride(method: String, path: String) -> HarnessResponse? {
@@ -133,8 +184,12 @@ public actor Harness {
     /// An `AuthClient` wired to this harness, with a session carrying
     /// `token` (default: the seeded alice session). The transport is
     /// owned by the harness and shut down by `shutdownClients()`.
-    public func authClient(token: String? = "harness-token-alice") -> (auth: AuthClient, session: Session, transport: MatrixTransport) {
-        let transport = MatrixTransport(homeserver: baseURL)
+    public func authClient(
+        token: String? = "harness-token-alice",
+        transportConfiguration: MatrixTransport.Configuration = .init()
+    ) -> (auth: AuthClient, session: Session, transport: MatrixTransport) {
+        let transport = MatrixTransport(
+            homeserver: baseURL, configuration: transportConfiguration)
         clients.append(transport)
         let session = Session(
             homeserver: baseURL,
@@ -418,6 +473,18 @@ public actor Harness {
     public func setOverride(method: String, path: String, response: HarnessResponse) async {
         await recorder.setOverride(method: method, path: path, response: response)
     }
+
+    public func holdNextRequest(method: String, path: String) async {
+        await recorder.holdNextRequest(method: method, path: path)
+    }
+
+    public func waitForHeldRequest() async {
+        await recorder.waitForHeldRequest()
+    }
+
+    public func releaseHeldRequest() async {
+        await recorder.releaseHeldRequest()
+    }
 }
 
 // MARK: - Router
@@ -448,6 +515,7 @@ private func makeRouter(world: HarnessWorld, recorder: HarnessRecorder) -> @Send
                 return .matrixError(code: "M_UNKNOWN_TOKEN", message: "Unrecognised access token", status: 401)
             }
         }
+        await recorder.waitIfHeld(method: request.method, path: request.path)
         return await dispatch(request, world: world, recorder: recorder)
     }
 }

@@ -180,7 +180,7 @@ public actor RoomClient {
     public func members(_ roomId: RoomId) async throws(MatrixError) -> [MemberInfo] {
         let response: MembersResponse = try await transport.send(
             .get, path: "/_matrix/client/v3/rooms/\(roomId.pathSegmentEncoded)/members",
-            accessToken: try await token()
+            accessToken: try await token(), lane: .background
         )
         if let roomStateProvider {
             try? await roomStateProvider.setRoomMemberProfiles(
@@ -193,7 +193,7 @@ public actor RoomClient {
     public func joinedMembers(_ roomId: RoomId) async throws(MatrixError) -> [UserId: JoinedMember] {
         let response: JoinedMembersResponse = try await transport.send(
             .get, path: "/_matrix/client/v3/rooms/\(roomId.pathSegmentEncoded)/joined_members",
-            accessToken: try await token()
+            accessToken: try await token(), lane: .background
         )
         var result: [UserId: JoinedMember] = [:]
         for (key, value) in response.joined {
@@ -372,7 +372,7 @@ public actor RoomClient {
         }
 
         let roomState = RoomStateClient(transport: transport, session: session)
-        let state = try await roomState.getState(roomId)
+        let state = try await roomState.getState(roomId, lane: .background)
         let powerContent = state.first {
             EventType(rawValue: $0.type) == .roomPowerLevels
         }?.content

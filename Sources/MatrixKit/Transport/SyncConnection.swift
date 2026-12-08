@@ -66,7 +66,8 @@ public actor SyncConnection {
                         .get, path: "/_matrix/client/v3/sync",
                         query: query,
                         accessToken: token,
-                        timeoutSeconds: syncTimeoutMs / 1000 + 30
+                        timeoutSeconds: syncTimeoutMs / 1000 + 30,
+                        lane: .sync
                     )
                     if Task.isCancelled { break }
                     let output = try await process(response)
@@ -115,7 +116,8 @@ public actor SyncConnection {
         return try await transport.send(
             .get, path: "/_matrix/client/v3/sync",
             query: query, accessToken: try await token(),
-            timeoutSeconds: syncTimeoutMs / 1000 + 30
+            timeoutSeconds: syncTimeoutMs / 1000 + 30,
+            lane: .sync
         )
     }
 

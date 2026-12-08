@@ -12,8 +12,60 @@ private nonisolated let roomStateRequestSignposter = OSSignposter(
 /// Single-shot requests (no automatic retry — callers own backoff). Maps
 /// HTTP statuses and Matrix error bodies onto `MatrixError`.
 public actor MatrixTransport {
-    private var client: HTTPClient
-    private let ownsClient: Bool
+    private struct Clients {
+        let interactive: HTTPClient
+        let sync: HTTPClient
+        let background: HTTPClient
+
+        func client(for lane: RequestLane) -> HTTPClient {
+            switch lane {
+            case .interactive: interactive
+            case .sync: sync
+            case .background: background
+            }
+        }
+
+        var all: [HTTPClient] { [interactive, sync, background] }
+    }
+
+    /// Request lanes use independent per-host connection pools. HTTP/1
+    /// connection limits are soft; HTTP/2 multiplexes requests as streams.
+    public struct Configuration: Sendable, Equatable {
+        /// HTTP/1 soft limit for interactive requests.
+        public let interactiveHTTP1ConnectionsPerHostSoftLimit: Int
+        /// HTTP/1 soft limit for long-poll sync requests.
+        public let syncHTTP1ConnectionsPerHostSoftLimit: Int
+        /// HTTP/1 soft limit for media and other bulk requests.
+        public let backgroundHTTP1ConnectionsPerHostSoftLimit: Int
+
+        public init(
+            interactiveHTTP1ConnectionsPerHostSoftLimit: Int = 3,
+            syncHTTP1ConnectionsPerHostSoftLimit: Int = 2,
+            backgroundHTTP1ConnectionsPerHostSoftLimit: Int = 2
+        ) {
+            precondition(interactiveHTTP1ConnectionsPerHostSoftLimit > 0)
+            precondition(syncHTTP1ConnectionsPerHostSoftLimit > 0)
+            precondition(backgroundHTTP1ConnectionsPerHostSoftLimit > 0)
+            self.interactiveHTTP1ConnectionsPerHostSoftLimit =
+                interactiveHTTP1ConnectionsPerHostSoftLimit
+            self.syncHTTP1ConnectionsPerHostSoftLimit =
+                syncHTTP1ConnectionsPerHostSoftLimit
+            self.backgroundHTTP1ConnectionsPerHostSoftLimit =
+                backgroundHTTP1ConnectionsPerHostSoftLimit
+        }
+    }
+
+    /// A request's pool lane. Requests are isolated, not preempted.
+    /// Background includes media and explicitly marked bulk reads.
+    public enum RequestLane: String, Sendable {
+        case interactive
+        case sync
+        case background
+    }
+
+    private var clients: Clients
+    private let ownsClients: Bool
+    private let configuration: Configuration
     private let homeserver: URL
     private let decoder: JSONDecoder
     private let encoder: JSONEncoder
@@ -48,21 +100,29 @@ public actor MatrixTransport {
         "code", "device_code",
     ]
 
-    /// Create a transport. Pass your own `HTTPClient` to share an event loop
-    /// (you own shutdown then); otherwise one is created and owned.
+    /// Create a transport. By default MatrixKit owns three clients with
+    /// independent interactive, sync, and background pools.
     ///
     /// All traffic logs to unified logging (`MatrixKitLog.transport`):
     /// request/response lines and redacted bodies at trace level,
     /// decode/HTTP failures at error level. Filter with Console.app or
     /// `log stream --predicate 'subsystem == "app.subpop.MatrixKit"'`.
-    public init(homeserver: URL, client: HTTPClient? = nil) {
+    ///
+    /// Passing `client` preserves the legacy shared-client behavior; the
+    /// caller owns that client and pool-lane isolation is disabled.
+    public init(
+        homeserver: URL,
+        client: HTTPClient? = nil,
+        configuration: Configuration = .init()
+    ) {
         self.homeserver = homeserver
+        self.configuration = configuration
         if let client {
-            self.client = client
-            self.ownsClient = false
+            self.clients = Clients(interactive: client, sync: client, background: client)
+            self.ownsClients = false
         } else {
-            self.client = HTTPClient(eventLoopGroupProvider: .singleton)
-            self.ownsClient = true
+            self.clients = Self.makeClients(configuration)
+            self.ownsClients = true
         }
         let decoder = JSONDecoder()
         self.decoder = decoder
@@ -70,12 +130,12 @@ public actor MatrixTransport {
         self.encoder = encoder
     }
 
-    /// Release the underlying HTTP client if we created it. Must be called
-    /// before the transport is deinitialized, otherwise AsyncHTTPClient traps.
+    /// Release the underlying HTTP clients if MatrixKit created them. Must
+    /// be called before the transport is deinitialized, otherwise
+    /// AsyncHTTPClient traps.
     public func shutdown() async throws {
-        if ownsClient {
-            try await client.shutdown()
-        }
+        guard ownsClients else { return }
+        try await Self.shutdown(clients)
     }
 
     /// Drop every pooled connection and start with a fresh pool.
@@ -83,14 +143,45 @@ public actor MatrixTransport {
     /// Connections can die silently while the machine sleeps or the
     /// network changes; the pool keeps handing them out, so requests
     /// queue behind them until `getConnectionFromPoolTimeout`.
-    /// AsyncHTTPClient has no public pool flush, so this replaces the
-    /// client and shuts the old one down, which fails its in-flight
+    /// AsyncHTTPClient has no public pool flush, so this replaces all
+    /// clients and shuts the old ones down, which fails their in-flight
     /// requests. No-op for a caller-supplied client.
     public func resetConnections() async {
-        guard ownsClient else { return }
-        let stale = client
-        client = HTTPClient(eventLoopGroupProvider: .singleton)
-        try? await stale.shutdown()
+        guard ownsClients else { return }
+        let stale = clients
+        clients = Self.makeClients(configuration)
+        try? await Self.shutdown(stale)
+    }
+
+    private static func makeClients(_ configuration: Configuration) -> Clients {
+        func makeClient(softLimit: Int) -> HTTPClient {
+            var clientConfiguration = HTTPClient.Configuration()
+            clientConfiguration.connectionPool
+                .concurrentHTTP1ConnectionsPerHostSoftLimit = softLimit
+            return HTTPClient(
+                eventLoopGroupProvider: .singleton,
+                configuration: clientConfiguration)
+        }
+
+        return Clients(
+            interactive: makeClient(
+                softLimit: configuration.interactiveHTTP1ConnectionsPerHostSoftLimit),
+            sync: makeClient(
+                softLimit: configuration.syncHTTP1ConnectionsPerHostSoftLimit),
+            background: makeClient(
+                softLimit: configuration.backgroundHTTP1ConnectionsPerHostSoftLimit))
+    }
+
+    private static func shutdown(_ clients: Clients) async throws {
+        var firstError: (any Error)?
+        for client in clients.all {
+            do {
+                try await client.shutdown()
+            } catch {
+                if firstError == nil { firstError = error }
+            }
+        }
+        if let firstError { throw firstError }
     }
 
     // MARK: - Log classification
@@ -142,13 +233,15 @@ public actor MatrixTransport {
         query: [String: String]? = nil,
         body: (any Encodable)? = nil,
         accessToken: String? = nil,
-        timeoutSeconds: Int = 30
+        timeoutSeconds: Int = 30,
+        lane: RequestLane = .interactive
     ) async throws(MatrixError) -> Response {
         do {
             let (status, data) = try await sendRaw(
                 method, path: path, query: query, body: body,
                 contentType: body == nil ? nil : "application/json",
-                accessToken: accessToken, timeoutSeconds: timeoutSeconds
+                accessToken: accessToken, timeoutSeconds: timeoutSeconds,
+                lane: lane
             )
             return try decodeResponse(status: status, data: data, path: path)
         } catch let error {
@@ -162,7 +255,8 @@ public actor MatrixTransport {
             let (status, data) = try await sendRaw(
                 method, path: path, query: query, body: body,
                 contentType: body == nil ? nil : "application/json",
-                accessToken: freshToken, timeoutSeconds: timeoutSeconds
+                accessToken: freshToken, timeoutSeconds: timeoutSeconds,
+                lane: lane
             )
             return try decodeResponse(status: status, data: data, path: path)
         }
@@ -182,12 +276,13 @@ public actor MatrixTransport {
         contentType: String,
         accessToken: String? = nil,
         timeoutSeconds: Int = 60,
-        onProgress: (@Sendable (Double) -> Void)? = nil
+        onProgress: (@Sendable (Double) -> Void)? = nil,
+        lane: RequestLane = .interactive
     ) async throws(MatrixError) -> (status: Int, data: Data) {
         let (status, data) = try await sendRaw(
             method, path: path, query: query, rawBody: bytes,
             contentType: contentType, accessToken: accessToken,
-            timeoutSeconds: timeoutSeconds, onProgress: onProgress
+            timeoutSeconds: timeoutSeconds, lane: lane, onProgress: onProgress
         )
         if status == 401,
            let errorBody = try? decoder.decode(MatrixErrorBody.self, from: data),
@@ -199,7 +294,7 @@ public actor MatrixTransport {
                 return try await sendRaw(
                     method, path: path, query: query, rawBody: bytes,
                     contentType: contentType, accessToken: freshToken,
-                    timeoutSeconds: timeoutSeconds, onProgress: onProgress
+                    timeoutSeconds: timeoutSeconds, lane: lane, onProgress: onProgress
                 )
             }
         }
@@ -236,6 +331,7 @@ public actor MatrixTransport {
         contentType: String?,
         accessToken: String?,
         timeoutSeconds: Int,
+        lane: RequestLane,
         onProgress: (@Sendable (Double) -> Void)? = nil
     ) async throws(MatrixError) -> (status: Int, data: Data) {
         let urlString = try buildURL(path: path, query: query)
@@ -259,7 +355,7 @@ public actor MatrixTransport {
             urlString: urlString, method: method, bodyData: bodyData,
             contentType: contentType, accessToken: accessToken,
             timeoutSeconds: timeoutSeconds, pathForLog: path,
-            bodyPreview: preview, onProgress: onProgress
+            bodyPreview: preview, onProgress: onProgress, lane: lane
         )
     }
 
@@ -270,7 +366,8 @@ public actor MatrixTransport {
     public func postForm(
         url: String,
         form: [String: String],
-        timeoutSeconds: Int = 30
+        timeoutSeconds: Int = 30,
+        lane: RequestLane = .interactive
     ) async throws(MatrixError) -> (status: Int, data: Data) {
         let pairs = form.sorted(by: { $0.key < $1.key })
         let bodyString = pairs
@@ -285,7 +382,7 @@ public actor MatrixTransport {
             urlString: url, method: .post, bodyData: Data(bodyString.utf8),
             contentType: "application/x-www-form-urlencoded",
             accessToken: nil, timeoutSeconds: timeoutSeconds,
-            pathForLog: url, bodyPreview: preview
+            pathForLog: url, bodyPreview: preview, lane: lane
         )
     }
 
@@ -294,7 +391,8 @@ public actor MatrixTransport {
     public func postJSON(
         url: String,
         body: (any Encodable)? = nil,
-        timeoutSeconds: Int = 30
+        timeoutSeconds: Int = 30,
+        lane: RequestLane = .interactive
     ) async throws(MatrixError) -> (status: Int, data: Data) {
         let bodyData: Data?
         if let body {
@@ -313,7 +411,7 @@ public actor MatrixTransport {
             urlString: url, method: .post, bodyData: bodyData,
             contentType: bodyData == nil ? nil : "application/json",
             accessToken: nil, timeoutSeconds: timeoutSeconds,
-            pathForLog: url, bodyPreview: preview
+            pathForLog: url, bodyPreview: preview, lane: lane
         )
     }
 
@@ -322,13 +420,14 @@ public actor MatrixTransport {
     /// The GET twin of `postJSON`.
     public func getData(
         url: String,
-        timeoutSeconds: Int = 30
+        timeoutSeconds: Int = 30,
+        lane: RequestLane = .interactive
     ) async throws(MatrixError) -> (status: Int, data: Data) {
         try await execute(
             urlString: url, method: .get, bodyData: nil,
             contentType: nil,
             accessToken: nil, timeoutSeconds: timeoutSeconds,
-            pathForLog: url, bodyPreview: nil
+            pathForLog: url, bodyPreview: nil, lane: lane
         )
     }
 
@@ -346,16 +445,18 @@ public actor MatrixTransport {
     /// `m.homeserver.base_url` and validate it with `GET /versions`.
     /// Any failure (missing document, invalid base URL, failed validation)
     /// returns `declared` unchanged, so resolution never breaks login.
-    public static func resolveHomeserver(declared: URL) async -> URL {
+    public static func resolveHomeserver(
+        declared: URL, configuration: Configuration = .init()
+    ) async -> URL {
         guard declared.path == "/" || declared.path.isEmpty else { return declared }
-        let probe = MatrixTransport(homeserver: declared)
+        let probe = MatrixTransport(homeserver: declared, configuration: configuration)
         do {
             let document = try await probe.wellKnown()
             guard let candidate = Self.validatedBaseURL(document) else {
                 try? await probe.shutdown()
                 return declared
             }
-            let check = MatrixTransport(homeserver: candidate)
+            let check = MatrixTransport(homeserver: candidate, configuration: configuration)
             do {
                 let _: ServerVersions = try await check.send(
                     .get, path: "/_matrix/client/versions", timeoutSeconds: 10)
@@ -414,7 +515,8 @@ public actor MatrixTransport {
         timeoutSeconds: Int,
         pathForLog: String,
         bodyPreview: String?,
-        onProgress: (@Sendable (Double) -> Void)? = nil
+        onProgress: (@Sendable (Double) -> Void)? = nil,
+        lane: RequestLane
     ) async throws(MatrixError) -> (status: Int, data: Data) {
         let isRoomStateRequest = method == .get
             && pathForLog.hasPrefix("/_matrix/client/v3/rooms/")
@@ -458,8 +560,9 @@ public actor MatrixTransport {
                 }
             }
             let kind = Self.kindTag(for: pathForLog)
+            let laneTag = lane == .interactive ? "" : " [lane=\(lane.rawValue)]"
             MatrixKitLog.transport.trace(
-                "→ \(method.rawValue, privacy: .public) \(urlString, privacy: .public)\(kind, privacy: .public)"
+                "→ \(method.rawValue, privacy: .public) \(urlString, privacy: .public)\(kind, privacy: .public)\(laneTag, privacy: .public)"
             )
             MatrixKitLog.transport.trace(
                 "  headers: \(Self.redactedHeaders(request.headers), privacy: .private)"
@@ -469,14 +572,14 @@ public actor MatrixTransport {
                     "  body: \(bodyPreview, privacy: .private)"
                 )
             }
-            let response = try await client.execute(
+            let response = try await clients.client(for: lane).execute(
                 request, timeout: .seconds(Int64(timeoutSeconds)))
             let buffer = try await response.body.collect(upTo: maxBodyBytes)
             let data = Data(buffer.readableBytesView)
             let status = Int(response.status.code)
             result = "status \(status), responseBytes \(data.count)"
             MatrixKitLog.transport.trace(
-                "← \(status, privacy: .public) \(method.rawValue, privacy: .public) \(pathForLog, privacy: .public) (\(data.count, privacy: .public) bytes)\(kind, privacy: .public)"
+                "← \(status, privacy: .public) \(method.rawValue, privacy: .public) \(pathForLog, privacy: .public) (\(data.count, privacy: .public) bytes)\(kind, privacy: .public)\(laneTag, privacy: .public)"
             )
             MatrixKitLog.transport.trace(
                 "  body: \(Self.redactedPreview(data, limit: nil), privacy: .private)"

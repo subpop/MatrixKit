@@ -300,7 +300,8 @@ public actor SlidingSyncClient {
             response = try await transport.send(
                 .post, path: endpointPath, query: request.queryParameters,
                 body: request, accessToken: token,
-                timeoutSeconds: timeoutMs / 1000 + 30
+                timeoutSeconds: timeoutMs / 1000 + 30,
+                lane: .sync
             )
         } catch {
             if Self.isUnknownPos(error), requestGeneration == generation {

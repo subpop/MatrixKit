@@ -50,7 +50,7 @@ public actor SpacesClient {
             .get,
             path: "/_matrix/client/v1/rooms/\(spaceId.pathSegmentEncoded)/hierarchy",
             query: query,
-            accessToken: try await token()
+            accessToken: try await token(), lane: .background
         )
         var children: [SpaceChild] = []
         var directChildIds = Set<RoomId>()

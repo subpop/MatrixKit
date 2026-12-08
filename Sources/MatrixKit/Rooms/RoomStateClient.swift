@@ -17,10 +17,12 @@ public actor RoomStateClient {
     // MARK: - State
 
     /// Full room state (`GET /rooms/{roomId}/state`).
-    public func getState(_ roomId: RoomId) async throws(MatrixError) -> [MessageEvent] {
+    public func getState(
+        _ roomId: RoomId, lane: MatrixTransport.RequestLane = .interactive
+    ) async throws(MatrixError) -> [MessageEvent] {
         let response: StateResponse = try await transport.send(
             .get, path: "/_matrix/client/v3/rooms/\(roomId.pathSegmentEncoded)/state",
-            accessToken: try await token()
+            accessToken: try await token(), lane: lane
         )
         return response.events
     }

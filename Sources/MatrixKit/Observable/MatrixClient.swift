@@ -254,10 +254,13 @@ public final class MatrixClient {
         user: String,
         password: String,
         deviceDisplayName: String? = nil,
-        keystore: (any KeyStore)? = nil
+        keystore: (any KeyStore)? = nil,
+        transportConfiguration: MatrixTransport.Configuration = .init()
     ) async throws -> MatrixClient {
-        let homeserver = await MatrixTransport.resolveHomeserver(declared: homeserver)
-        let transport = MatrixTransport(homeserver: homeserver)
+        let homeserver = await MatrixTransport.resolveHomeserver(
+            declared: homeserver, configuration: transportConfiguration)
+        let transport = MatrixTransport(
+            homeserver: homeserver, configuration: transportConfiguration)
         do {
             let session = Session(
                 homeserver: homeserver,
@@ -293,10 +296,13 @@ public final class MatrixClient {
         logoURI: String? = nil,
         redirectURIs: [String] = ["http://localhost/"],
         onUserCode: @Sendable @escaping (String, String, Int) async -> Void,
-        keystore: (any KeyStore)? = nil
+        keystore: (any KeyStore)? = nil,
+        transportConfiguration: MatrixTransport.Configuration = .init()
     ) async throws -> MatrixClient {
-        let homeserver = await MatrixTransport.resolveHomeserver(declared: homeserver)
-        let transport = MatrixTransport(homeserver: homeserver)
+        let homeserver = await MatrixTransport.resolveHomeserver(
+            declared: homeserver, configuration: transportConfiguration)
+        let transport = MatrixTransport(
+            homeserver: homeserver, configuration: transportConfiguration)
         do {
             let session = Session(
                 homeserver: homeserver,
@@ -344,10 +350,13 @@ public final class MatrixClient {
         clientName: String = "MatrixKit",
         clientURI: String? = nil,
         logoURI: String? = nil,
-        redirectURI: String
+        redirectURI: String,
+        transportConfiguration: MatrixTransport.Configuration = .init()
     ) async throws -> OIDCAuthorization {
-        let homeserver = await MatrixTransport.resolveHomeserver(declared: homeserver)
-        let transport = MatrixTransport(homeserver: homeserver)
+        let homeserver = await MatrixTransport.resolveHomeserver(
+            declared: homeserver, configuration: transportConfiguration)
+        let transport = MatrixTransport(
+            homeserver: homeserver, configuration: transportConfiguration)
         do {
             let oidc = OIDCClient(transport: transport)
             guard let metadata = try await oidc.discover() else {
@@ -437,10 +446,13 @@ public final class MatrixClient {
         oidcClientId: String? = nil,
         oidcTokenEndpoint: String? = nil,
         expiresAt: Date? = nil,
-        keystore: (any KeyStore)? = nil
+        keystore: (any KeyStore)? = nil,
+        transportConfiguration: MatrixTransport.Configuration = .init()
     ) async -> MatrixClient {
-        let homeserver = await MatrixTransport.resolveHomeserver(declared: homeserver)
-        let transport = MatrixTransport(homeserver: homeserver)
+        let homeserver = await MatrixTransport.resolveHomeserver(
+            declared: homeserver, configuration: transportConfiguration)
+        let transport = MatrixTransport(
+            homeserver: homeserver, configuration: transportConfiguration)
         let session = Session(
             homeserver: homeserver,
             userId: userId,
