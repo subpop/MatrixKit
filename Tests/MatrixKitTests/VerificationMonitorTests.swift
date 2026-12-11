@@ -525,7 +525,7 @@ struct VerificationMonitorDriverTests {
             _ = try await alice.monitor.requestVerification(
                 userId: bob.user, deviceId: nil)
             let ready = try content(VerificationReady(
-                fromDevice: "BOB", methods: ["m.sas.v1"]))
+                fromDevice: "BOB", methods: ["m.sas.v1"], transactionId: "txn"))
             for _ in 0..<2 {
                 await alice.monitor.receive([BasicEvent(
                     type: "m.key.verification.ready",
