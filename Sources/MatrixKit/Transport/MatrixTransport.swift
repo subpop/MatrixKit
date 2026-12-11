@@ -12,6 +12,14 @@ private nonisolated let roomStateRequestSignposter = OSSignposter(
 /// Single-shot requests (no automatic retry — callers own backoff). Maps
 /// HTTP statuses and Matrix error bodies onto `MatrixError`.
 public actor MatrixTransport {
+    private struct InFlightRequest: Sendable {
+        let id: String
+        let lane: RequestLane
+        let method: String
+        let path: String
+        let startedAt: ContinuousClock.Instant
+    }
+
     private struct Clients {
         let interactive: HTTPClient
         let sync: HTTPClient
@@ -69,6 +77,8 @@ public actor MatrixTransport {
     private let homeserver: URL
     private let decoder: JSONDecoder
     private let encoder: JSONEncoder
+    private let clock = ContinuousClock()
+    private var inFlightRequests: [String: InFlightRequest] = [:]
 
     /// Maximum response body to buffer in memory (64 MiB). Initial syncs on
     /// large homeservers (matrix.org) can exceed 10 MiB of full room state;
@@ -182,6 +192,25 @@ public actor MatrixTransport {
             }
         }
         if let firstError { throw firstError }
+    }
+
+    /// Requests submitted to AsyncHTTPClient in this lane. AsyncHTTPClient
+    /// doesn't expose whether each request is waiting for a connection or
+    /// already using one, so this is an in-flight snapshot rather than a
+    /// pool-queue snapshot.
+    private func inFlightSummary(
+        in lane: RequestLane, excluding requestID: String,
+        at now: ContinuousClock.Instant
+    ) -> (count: Int, description: String) {
+        let pending = inFlightRequests.values
+            .filter {
+                (!ownsClients || $0.lane == lane) && $0.id != requestID
+            }
+            .sorted { $0.startedAt < $1.startedAt }
+        let description = pending.map {
+            "\($0.id) \($0.method) \($0.path) age=\($0.startedAt.duration(to: now))"
+        }.joined(separator: "; ")
+        return (pending.count, description)
     }
 
     // MARK: - Log classification
@@ -518,6 +547,7 @@ public actor MatrixTransport {
         onProgress: (@Sendable (Double) -> Void)? = nil,
         lane: RequestLane
     ) async throws(MatrixError) -> (status: Int, data: Data) {
+        let requestID = UUID().uuidString
         let isRoomStateRequest = method == .get
             && pathForLog.hasPrefix("/_matrix/client/v3/rooms/")
             && pathForLog.hasSuffix("/state")
@@ -526,7 +556,9 @@ public actor MatrixTransport {
                 "getRoomState", id: roomStateRequestSignposter.makeSignpostID())
             : nil
         var result = "failed"
+        var requestStartedAt: ContinuousClock.Instant?
         defer {
+            inFlightRequests.removeValue(forKey: requestID)
             if let state {
                 roomStateRequestSignposter.endInterval(
                     "getRoomState", state, "\(result, privacy: .public)")
@@ -561,8 +593,13 @@ public actor MatrixTransport {
             }
             let kind = Self.kindTag(for: pathForLog)
             let laneTag = lane == .interactive ? "" : " [lane=\(lane.rawValue)]"
+            let startedAt = clock.now
+            requestStartedAt = startedAt
+            inFlightRequests[requestID] = InFlightRequest(
+                id: requestID, lane: lane, method: method.rawValue,
+                path: pathForLog, startedAt: startedAt)
             MatrixKitLog.transport.trace(
-                "→ \(method.rawValue, privacy: .public) \(urlString, privacy: .public)\(kind, privacy: .public)\(laneTag, privacy: .public)"
+                "→ [\(requestID, privacy: .public)] \(method.rawValue, privacy: .public) \(urlString, privacy: .public)\(kind, privacy: .public)\(laneTag, privacy: .public)"
             )
             MatrixKitLog.transport.trace(
                 "  headers: \(Self.redactedHeaders(request.headers), privacy: .private)"
@@ -579,7 +616,7 @@ public actor MatrixTransport {
             let status = Int(response.status.code)
             result = "status \(status), responseBytes \(data.count)"
             MatrixKitLog.transport.trace(
-                "← \(status, privacy: .public) \(method.rawValue, privacy: .public) \(pathForLog, privacy: .public) (\(data.count, privacy: .public) bytes)\(kind, privacy: .public)\(laneTag, privacy: .public)"
+                "← [\(requestID, privacy: .public)] \(status, privacy: .public) \(method.rawValue, privacy: .public) \(pathForLog, privacy: .public) (\(data.count, privacy: .public) bytes)\(kind, privacy: .public)\(laneTag, privacy: .public)"
             )
             MatrixKitLog.transport.trace(
                 "  body: \(Self.redactedPreview(data, limit: nil), privacy: .private)"
@@ -597,6 +634,14 @@ public actor MatrixTransport {
             // `localizedDescription` bridges every case to an opaque
             // "HTTPClientError error 1"; the description names the case
             // (`remoteConnectionClosed`, `readTimeout`, …).
+            if error == .getConnectionFromPoolTimeout {
+                let now = clock.now
+                let inFlight = inFlightSummary(in: lane, excluding: requestID, at: now)
+                let elapsed = requestStartedAt.map { $0.duration(to: now) } ?? .zero
+                MatrixKitLog.transport.error(
+                    "✗ pool acquisition timeout request=\(requestID, privacy: .public) lane=\(lane.rawValue, privacy: .public) \(method.rawValue, privacy: .public) \(pathForLog, privacy: .public) age=\(elapsed, privacy: .public) otherInFlight=\(inFlight.count, privacy: .public) [\(inFlight.description, privacy: .public)]"
+                )
+            }
             throw .networkError("\(method.rawValue) \(pathForLog): \(error)")
         } catch {
             throw .networkError(error.localizedDescription)
