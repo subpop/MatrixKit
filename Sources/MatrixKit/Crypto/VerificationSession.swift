@@ -115,7 +115,9 @@ public actor VerificationSession {
     public func sendReady() async throws(MatrixError) {
         try await toDevice.send(
             eventType: "m.key.verification.ready",
-            content: VerificationReady(fromDevice: ourDeviceId, methods: ["m.sas.v1"]),
+            content: VerificationReady(
+                fromDevice: ourDeviceId, methods: ["m.sas.v1"],
+                transactionId: transactionId),
             to: peerUserId, devices: targetDevices
         )
         state = .ready
@@ -218,7 +220,8 @@ public actor VerificationSession {
             eventType: "m.key.verification.accept",
             content: VerificationAccept(
                 shortAuthenticationString: start.shortAuthenticationString,
-                commitment: commitment),
+                commitment: commitment,
+                transactionId: transactionId),
             to: peerUserId, devices: targetDevices
         )
         state = .accepted
