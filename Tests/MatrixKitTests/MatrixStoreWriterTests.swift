@@ -1439,5 +1439,80 @@ struct MatrixStoreWriterTests {
         #expect(stored.effectiveUnread == 3)
         #expect(stored.firstUnreadEventId == "$c")
     }
+
+    @Test("Room-index changes skip empty and typing-only syncs")
+    func roomIndexChangesSkipNoOps() async throws {
+        let (writer, _) = try writer()
+        let roomA = RoomId(unchecked: "!a:x")
+        let roomB = RoomId(unchecked: "!b:x")
+        try await writer.setLocalUser(UserId(unchecked: "@me:x"))
+        let stream = await writer.changes()
+        var changes = stream.makeAsyncIterator()
+
+        try await writer.apply(SyncDelta(
+            nextBatch: BatchToken("s1"),
+            joined: [roomA: JoinedRoomDelta()]))
+        let createdRoom = await changes.next()
+        #expect(createdRoom?.roomIds == [roomA])
+        #expect(createdRoom?.requiresFullRefresh == false)
+
+        try await writer.apply(SyncDelta(nextBatch: BatchToken("s2")))
+        try await writer.apply(SyncDelta(
+            nextBatch: BatchToken("s3"),
+            joined: [roomA: JoinedRoomDelta(ephemeral: [
+                BasicEvent(type: "m.typing", content: [:]),
+            ])]))
+        try await writer.apply(SyncDelta(
+            nextBatch: BatchToken("s4"),
+            joined: [roomA: receiptDelta(userId: "@me:x", eventId: "m", ts: 1)]))
+        let receiptChange = await changes.next()
+        #expect(receiptChange?.roomIds == [roomA])
+
+        let message = MessageEvent(
+            type: "m.room.message",
+            eventId: EventId(unchecked: "$message"),
+            sender: UserId(unchecked: "@alice:x"),
+            roomId: roomB,
+            originServerTs: 1,
+            content: ["msgtype": .string("m.text"), "body": .string("Hello")])
+        try await writer.apply(SyncDelta(
+            nextBatch: BatchToken("s5"),
+            joined: [roomB: JoinedRoomDelta(timeline: [message])]))
+
+        let changedRoom = await changes.next()
+        #expect(changedRoom?.roomIds == [roomB])
+        #expect(changedRoom?.requiresFullRefresh == false)
+    }
+
+    @Test("Top-level direct-room changes request a full room-index refresh")
+    func roomIndexChangesForDirectAccountData() async throws {
+        let (writer, _) = try writer()
+        let stream = await writer.changes()
+        var changes = stream.makeAsyncIterator()
+
+        try await writer.apply(SyncDelta(
+            nextBatch: BatchToken("s1"),
+            accountData: [BasicEvent(type: "m.direct", content: [:])]))
+
+        let change = await changes.next()
+        #expect(change?.requiresFullRefresh == true)
+        #expect(change?.roomIds.isEmpty == true)
+    }
+
+    @Test("Space-graph changes request a full room-index refresh")
+    func roomIndexChangesForSpaceGraph() async throws {
+        let (writer, _) = try writer()
+        let roomId = RoomId(unchecked: "!space:x")
+        let stream = await writer.changes()
+        var changes = stream.makeAsyncIterator()
+
+        try await writer.apply(SyncDelta(
+            nextBatch: BatchToken("s1"),
+            joined: [roomId: stateDelta("space-child")]))
+
+        let change = await changes.next()
+        #expect(change?.requiresFullRefresh == true)
+        #expect(change?.roomIds == [roomId])
+    }
 }
 #endif

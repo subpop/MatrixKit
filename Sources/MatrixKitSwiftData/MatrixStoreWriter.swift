@@ -36,6 +36,29 @@ public actor MatrixStoreWriter {
     private var echoTransactions: [String: String] = [:]
     private var suppressedTransactions: Set<String> = []
     private var resolvedMarkerIds: Set<String> = []
+    private var changeContinuations: [UUID: AsyncStream<MatrixStoreChangeSet>.Continuation] = [:]
+
+    /// Subscribe to room-index changes emitted after successful relevant writes.
+    public func changes() -> AsyncStream<MatrixStoreChangeSet> {
+        let id = UUID()
+        let (stream, continuation) = AsyncStream<MatrixStoreChangeSet>.makeStream()
+        changeContinuations[id] = continuation
+        continuation.onTermination = { [weak self] _ in
+            Task { await self?.removeChangeContinuation(id) }
+        }
+        return stream
+    }
+
+    private func removeChangeContinuation(_ id: UUID) {
+        changeContinuations[id] = nil
+    }
+
+    private func publish(_ changes: MatrixStoreChangeSet) {
+        guard !changes.isEmpty else { return }
+        for continuation in changeContinuations.values {
+            continuation.yield(changes)
+        }
+    }
 
     // MARK: - Identity
 
@@ -63,10 +86,13 @@ public actor MatrixStoreWriter {
             "applySyncDelta", id: storeWriteSignposter.makeSignpostID(),
             "rooms \(delta.joined.count + delta.invited.count + delta.left.count + delta.knocked.count)")
         defer { storeWriteSignposter.endInterval("applySyncDelta", state) }
+        var changes = roomIndexChanges(in: delta)
         let meta = try fetchMeta()
         meta.syncToken = delta.nextBatch.value
         for (roomId, roomDelta) in delta.joined {
-            try applyJoined(roomDelta, roomId: roomId.value)
+            if try applyJoined(roomDelta, roomId: roomId.value) {
+                changes.roomIds.insert(roomId)
+            }
         }
         for (roomId, roomDelta) in delta.invited {
             try applyInvite(roomDelta, roomId: roomId.value)
@@ -82,6 +108,7 @@ public actor MatrixStoreWriter {
         }
         try pushDirectFlags()
         try saveSyncDelta()
+        publish(changes)
     }
 
     /// Apply a sliding-sync delta. Same routing as `apply(_:)` but the v2
@@ -92,10 +119,13 @@ public actor MatrixStoreWriter {
             "applySlidingSyncDelta", id: storeWriteSignposter.makeSignpostID(),
             "rooms \(delta.joined.count + delta.invited.count + delta.left.count + delta.knocked.count)")
         defer { storeWriteSignposter.endInterval("applySlidingSyncDelta", state) }
+        var changes = roomIndexChanges(in: delta)
         let meta = try fetchMeta()
         meta.slidingPos = delta.nextBatch.value
         for (roomId, roomDelta) in delta.joined {
-            try applyJoined(roomDelta, roomId: roomId.value)
+            if try applyJoined(roomDelta, roomId: roomId.value) {
+                changes.roomIds.insert(roomId)
+            }
         }
         for (roomId, roomDelta) in delta.invited {
             try applyInvite(roomDelta, roomId: roomId.value)
@@ -111,6 +141,7 @@ public actor MatrixStoreWriter {
         }
         try pushDirectFlags()
         try saveSyncDelta()
+        publish(changes)
     }
 
     private func saveSyncDelta() throws {
@@ -120,10 +151,71 @@ public actor MatrixStoreWriter {
         try modelContext.save()
     }
 
+    private func roomIndexChanges(in delta: SyncDelta) -> MatrixStoreChangeSet {
+        var roomIds = Set<RoomId>()
+        var requiresFullRefresh = delta.accountData.contains { $0.type == "m.direct" }
+
+        for (roomId, joined) in delta.joined {
+            let timelineState = joined.timeline.filter { $0.stateKey != nil }
+            let stateEvents = joined.state + timelineState
+            if stateEvents.contains(where: Self.changesSpaceGraph) {
+                requiresFullRefresh = true
+            }
+            let hasReceipt = joined.ephemeral.contains {
+                EventType(rawValue: $0.type) == .receipt
+            }
+            if !joined.timeline.isEmpty || !joined.state.isEmpty
+                || !joined.accountData.isEmpty || !joined.heroes.isEmpty
+                || joined.unreadCount != nil || joined.highlightCount != nil
+                || hasReceipt
+            {
+                roomIds.insert(roomId)
+            }
+        }
+
+        for (roomId, invited) in delta.invited {
+            roomIds.insert(roomId)
+            if invited.events.contains(where: { Self.changesSpaceGraph($0.type) }) {
+                requiresFullRefresh = true
+            }
+        }
+        for (roomId, left) in delta.left {
+            roomIds.insert(roomId)
+            if (left.state + left.timeline.filter { $0.stateKey != nil })
+                .contains(where: Self.changesSpaceGraph)
+            {
+                requiresFullRefresh = true
+            }
+        }
+        for roomId in delta.knocked.keys {
+            roomIds.insert(roomId)
+        }
+
+        return MatrixStoreChangeSet(
+            roomIds: roomIds, requiresFullRefresh: requiresFullRefresh)
+    }
+
+    private static func changesSpaceGraph(_ event: MessageEvent) -> Bool {
+        changesSpaceGraph(event.type)
+    }
+
+    private static func changesSpaceGraph(_ type: String) -> Bool {
+        type == "m.space.child" || type == "m.space.parent"
+    }
+
+    private static func changesSpaceGraph(_ event: StrippedStateEvent) -> Bool {
+        changesSpaceGraph(event.type)
+    }
+
     // MARK: - Joined / invite / leave / knock
 
-    private func applyJoined(_ delta: JoinedRoomDelta, roomId: String) throws {
-        let room = try fetchRoom(roomId)
+    private func applyJoined(_ delta: JoinedRoomDelta, roomId: String) throws -> Bool {
+        let (room, wasCreated) = try fetchRoomWithCreation(roomId)
+        let previousPrevBatch = room.prevBatch
+        let previousUnread = room.unread
+        let previousReadMarkerTs = room.readMarkerTs
+        let previousFullyRead = room.fullyRead
+        var unreadEventsChanged = false
         var openedGap = false
         var cursorOverlaps = false
         if !delta.timeline.isEmpty {
@@ -163,6 +255,9 @@ public actor MatrixStoreWriter {
             }
             incoming.removeAll { known.contains($0.eventId.value) }
             incoming = deduped(incoming)
+            unreadEventsChanged = incoming.contains {
+                Self.promotedFlags(for: $0).isMessageLike
+            }
             for event in incoming {
                 try insertEvent(event, roomId: roomId, room: room)
             }
@@ -203,11 +298,18 @@ public actor MatrixStoreWriter {
         if let highlight = delta.highlightCount, room.highlight != highlight {
             room.highlight = highlight
         }
-        try recomputeUnread(room: room)
-        if room.membership != Membership.join.rawValue {
+        let unreadStateChanged = room.unread != previousUnread
+            || room.readMarkerTs != previousReadMarkerTs
+            || room.fullyRead != previousFullyRead
+        if unreadEventsChanged || unreadStateChanged {
+            try recomputeUnread(room: room)
+        }
+        let changedMembership = room.membership != Membership.join.rawValue
+        if changedMembership {
             room.membership = Membership.join.rawValue
             room.inviterId = nil
         }
+        return wasCreated || changedMembership || room.prevBatch != previousPrevBatch
     }
 
     private func applyInvite(_ delta: InvitedRoomDelta, roomId: String) throws {
@@ -562,6 +664,7 @@ public actor MatrixStoreWriter {
         room.readMarkerTs = max(room.readMarkerTs ?? Int.min, ts)
         try recomputeUnread(room: room)
         try modelContext.save()
+        publish(MatrixStoreChangeSet(roomIds: [roomId]))
     }
 
     /// Adopt an out-of-band avatar URL (healed via a direct state fetch).
@@ -663,6 +766,7 @@ public actor MatrixStoreWriter {
         room.hierarchyDirectChildren = try encoder.encode(directChildren)
         room.hierarchyNextBatch = nextBatch?.value
         try modelContext.save()
+        publish(MatrixStoreChangeSet(requiresFullRefresh: true))
     }
 
     /// Adopt permission-relevant state fetched after a room-state cache miss.
@@ -766,16 +870,22 @@ public actor MatrixStoreWriter {
     private func fetchRoom(
         _ roomId: String, membership: String = Membership.join.rawValue
     ) throws -> SDRoom {
+        try fetchRoomWithCreation(roomId, membership: membership).room
+    }
+
+    private func fetchRoomWithCreation(
+        _ roomId: String, membership: String = Membership.join.rawValue
+    ) throws -> (room: SDRoom, wasCreated: Bool) {
         let id = roomId
         if let room = try modelContext.fetch(
             FetchDescriptor<SDRoom>(
                 predicate: #Predicate { $0.roomId == id })).first
         {
-            return room
+            return (room, false)
         }
         let room = SDRoom(roomId: roomId, membership: membership)
         modelContext.insert(room)
-        return room
+        return (room, true)
     }
 
     private func eventIds(roomId: String) throws -> [String] {
@@ -1326,32 +1436,62 @@ public actor MatrixStoreWriter {
 
     /// Recompute badge-driving counts onto the room row. Mirrors
     /// `RoomActor.effectiveUnreadCount` / `firstUnreadEventId`: edits and
-    /// own messages never count.
+    /// own messages never count. Count in the store and fetch only the first
+    /// matching row instead of materializing and sorting the room's history.
     private func recomputeUnread(room: SDRoom) throws {
-        let id = room.roomId
-        let marker = room.readMarkerTs
-        let selfId = localUser
-        let rows = try modelContext.fetch(
-            FetchDescriptor<SDRoomEvent>(
-                predicate: #Predicate { $0.roomId == id && $0.isMessageLike }))
-        let counted = rows.filter { row in
-            guard row.relType != RelationType.replacement.rawValue else {
-                return false
-            }
-            if let selfId, row.sender == selfId { return false }
-            if let marker { return row.ts > marker }
-            return room.fullyRead != nil
+        let state = storeWriteSignposter.beginInterval(
+            "recomputeUnread", id: storeWriteSignposter.makeSignpostID())
+        var unreadCount = 0
+        defer {
+            storeWriteSignposter.endInterval(
+                "recomputeUnread", state, "matching rows \(unreadCount)")
         }
-        let clientCount: Int? =
-            (marker != nil || room.fullyRead != nil)
-                ? counted.count : nil
-        room.effectiveUnread = max(room.unread, clientCount ?? room.unread)
-        room.firstUnreadEventId = counted
-            .sorted {
-                if $0.ts != $1.ts { return $0.ts < $1.ts }
-                return $0.eventId < $1.eventId
+
+        guard room.readMarkerTs != nil || room.fullyRead != nil else {
+            room.effectiveUnread = room.unread
+            room.firstUnreadEventId = nil
+            return
+        }
+
+        let id = room.roomId
+        let replacement = RelationType.replacement.rawValue
+        var descriptor: FetchDescriptor<SDRoomEvent>
+        if let marker = room.readMarkerTs {
+            if let selfId = localUser {
+                descriptor = FetchDescriptor<SDRoomEvent>(
+                    predicate: #Predicate {
+                        $0.roomId == id && $0.isMessageLike
+                            && ($0.relType == nil || $0.relType != replacement)
+                            && $0.sender != selfId && $0.ts > marker
+                    })
+            } else {
+                descriptor = FetchDescriptor<SDRoomEvent>(
+                    predicate: #Predicate {
+                        $0.roomId == id && $0.isMessageLike
+                            && ($0.relType == nil || $0.relType != replacement)
+                            && $0.ts > marker
+                    })
             }
-            .first?.eventId
+        } else if let selfId = localUser {
+            descriptor = FetchDescriptor<SDRoomEvent>(
+                predicate: #Predicate {
+                    $0.roomId == id && $0.isMessageLike
+                        && ($0.relType == nil || $0.relType != replacement)
+                        && $0.sender != selfId
+                })
+        } else {
+            descriptor = FetchDescriptor<SDRoomEvent>(
+                predicate: #Predicate {
+                    $0.roomId == id && $0.isMessageLike
+                        && ($0.relType == nil || $0.relType != replacement)
+                })
+        }
+
+        unreadCount = try modelContext.fetchCount(descriptor)
+        descriptor.sortBy = [SortDescriptor(\.ts), SortDescriptor(\.eventId)]
+        descriptor.fetchLimit = 1
+        room.effectiveUnread = max(room.unread, unreadCount)
+        room.firstUnreadEventId = try modelContext.fetch(descriptor).first?.eventId
     }
 }
 
