@@ -172,7 +172,8 @@ struct EncryptedVerificationTests {
             "Peer does not support m.sas.v1"))
         {
             try await requester.receiveReady(VerificationReady(
-                fromDevice: "BOB", methods: ["m.show_qrcode"]))
+                fromDevice: "BOB", methods: ["m.show_qrcode"],
+                transactionId: "txn"))
         }
 
         let responder = VerificationSession(
@@ -188,10 +189,10 @@ struct EncryptedVerificationTests {
             try await responder.receiveAccept(VerificationAccept(
                 keyAgreementProtocol: "md5", hash: "md5",
                 messageAuthenticationCode: "hkdf-hmac-sha256.v2",
-                shortAuthenticationString: ["emoji"], commitment: "c"))
+                shortAuthenticationString: ["emoji"], commitment: "c", transactionId: "txn"))
         }
         try await responder.receiveAccept(VerificationAccept(
-            shortAuthenticationString: ["emoji"], commitment: "c"))
+            shortAuthenticationString: ["emoji"], commitment: "c", transactionId: "txn"))
         await #expect(throws: MatrixError.verificationFailed(
             "No ephemeral key (send start/accept first)"))
         {

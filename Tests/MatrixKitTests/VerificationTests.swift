@@ -193,6 +193,15 @@ struct VerificationSessionTests {
         try await responder.sendDone()
         #expect(await requester.state == .done)
         #expect(await responder.state == .done)
+
+        // Spec: every to-device `m.key.verification.*` content carries the
+        // flow's `transaction_id`. Spec-compliant peers drop events without it.
+        let transactionId = await requester.transactionId
+        for entry in await reqSender.log() + resSender.log() {
+            #expect(
+                entry.content["transaction_id"]?.stringValue == transactionId,
+                "\(entry.type) is missing transaction_id")
+        }
     }
 
     @Test("Peer-started handshake agrees on SAS (interop fallback)")
@@ -277,7 +286,7 @@ struct VerificationSessionTests {
             transactionId: transactionId)
         try await low.sendRequest()
         try await high.sendReady()
-        let ready = VerificationReady(fromDevice: "B", methods: ["m.sas.v1"])
+        let ready = VerificationReady(fromDevice: "B", methods: ["m.sas.v1"], transactionId: transactionId)
         try await low.receiveReady(ready)
         try await low.sendStart()
         try await high.sendStart()
@@ -318,7 +327,7 @@ struct VerificationSessionTests {
             transactionId: "txn"))
         #expect(await requester.state == .started)
         try await requester.receiveReady(
-            VerificationReady(fromDevice: "BOB", methods: ["m.sas.v1"]))
+            VerificationReady(fromDevice: "BOB", methods: ["m.sas.v1"], transactionId: "txn"))
         #expect(await requester.state == .started)
     }
 
@@ -448,7 +457,7 @@ struct VerificationSessionTests {
         #expect(request?.type == "m.key.verification.request")
         #expect(request?.devices.sorted() == ["B1", "B2", "B3"])
         try await requester.receiveReady(
-            VerificationReady(fromDevice: "B2", methods: ["m.sas.v1"]))
+            VerificationReady(fromDevice: "B2", methods: ["m.sas.v1"], transactionId: transactionId))
         try await requester.sendStart()
         let startEntry = await reqSender.sent.last
         #expect(startEntry?.type == "m.key.verification.start")
@@ -612,11 +621,11 @@ struct VerificationEchoFilteringTests {
             peerDevices: ["OTHER"])
         try await session.sendRequest()
         try await session.receiveReady(
-            VerificationReady(fromDevice: "OTHER", methods: ["m.sas.v1"]))
+            VerificationReady(fromDevice: "OTHER", methods: ["m.sas.v1"], transactionId: "txn"))
         try await session.sendStart()
         try await session.receiveAccept(
             VerificationAccept(
-                shortAuthenticationString: ["emoji"], commitment: "bogus"))
+                shortAuthenticationString: ["emoji"], commitment: "bogus", transactionId: "txn"))
         try await session.sendKey()
         let ownKey: VerificationKey = try await sender.last(
             VerificationKey.self, event: "m.key.verification.key")
@@ -679,6 +688,22 @@ struct VerificationEchoFilteringTests {
         let json = try #require(
             JSONSerialization.jsonObject(with: data) as? [String: Any])
         #expect(json["method"] == nil)
+    }
+
+    @Test("Ready and accept decode without transaction_id from older MatrixKit peers")
+    func readyAcceptDecodeWithoutTransactionId() throws {
+        let ready = try JSONDecoder().decode(
+            VerificationReady.self,
+            from: Data(#"{"from_device":"B","methods":["m.sas.v1"]}"#.utf8))
+        #expect(ready.transactionId == nil)
+        let accept = try JSONDecoder().decode(
+            VerificationAccept.self,
+            from: Data("""
+                {"hash":"sha256","key_agreement_protocol":"curve25519-hkdf-sha256",
+                 "message_authentication_code":"hkdf-hmac-sha256.v2",
+                 "short_authentication_string":["emoji"],"commitment":"c"}
+                """.utf8))
+        #expect(accept.transactionId == nil)
     }
 
     @Test("Key carries transaction_id on the wire")

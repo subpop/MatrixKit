@@ -37,15 +37,21 @@ public struct VerificationReady: Hashable, Sendable, Codable {
     public var fromDevice: String
     /// Mutually supported methods (subset of the request's).
     public var methods: [String]
+    /// Flow ID (equals the request's transaction ID). Required on the wire
+    /// by spec; optional on decode because MatrixKit releases before this
+    /// field was added omit it.
+    public var transactionId: String?
 
-    public init(fromDevice: String, methods: [String]) {
+    public init(fromDevice: String, methods: [String], transactionId: String) {
         self.fromDevice = fromDevice
         self.methods = methods
+        self.transactionId = transactionId
     }
 
     private enum CodingKeys: String, CodingKey {
         case fromDevice = "from_device"
         case methods
+        case transactionId = "transaction_id"
     }
 }
 
@@ -114,19 +120,25 @@ public struct VerificationAccept: Hashable, Sendable, Codable {
     public var shortAuthenticationString: [String]
     /// `base64(sha256(accepter_ephemeral_pubkey || canonical(start_content)))`.
     public var commitment: String
+    /// Flow ID (equals the request's transaction ID). Required on the wire
+    /// by spec; optional on decode because MatrixKit releases before this
+    /// field was added omit it.
+    public var transactionId: String?
 
     public init(
         keyAgreementProtocol: String = "curve25519-hkdf-sha256",
         hash: String = "sha256",
         messageAuthenticationCode: String = "hkdf-hmac-sha256.v2",
         shortAuthenticationString: [String],
-        commitment: String
+        commitment: String,
+        transactionId: String
     ) {
         self.keyAgreementProtocol = keyAgreementProtocol
         self.hash = hash
         self.messageAuthenticationCode = messageAuthenticationCode
         self.shortAuthenticationString = shortAuthenticationString
         self.commitment = commitment
+        self.transactionId = transactionId
     }
 
     private enum CodingKeys: String, CodingKey {
@@ -135,6 +147,7 @@ public struct VerificationAccept: Hashable, Sendable, Codable {
         case messageAuthenticationCode = "message_authentication_code"
         case shortAuthenticationString = "short_authentication_string"
         case commitment
+        case transactionId = "transaction_id"
     }
 }
 
