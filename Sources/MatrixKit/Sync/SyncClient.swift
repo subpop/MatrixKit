@@ -1,4 +1,8 @@
+import Foundation
 import os
+
+private nonisolated let syncClientSignposter = OSSignposter(
+    subsystem: "app.subpop.MatrixKit.performance", category: "SyncProcessing")
 
 /// Crypto side-effects applied to each parsed delta before it reaches
 /// the sinks. Wired by `MatrixClient.configureEncryption()`; nil (the
@@ -64,6 +68,12 @@ public actor SyncClient {
         sinks.removeAll()
     }
 
+    /// Time the most recent decoded `/sync` response arrived, before
+    /// response processing or store application.
+    public func lastSuccessfulResponseAt() async -> Date? {
+        await connection.lastSuccessfulResponseAt
+    }
+
     /// Start syncing. Each parsed + applied delta is yielded. The stream
     /// finishes when `stop()` is called or on fatal error.
     public func start(filter: SyncFilter? = nil) async throws(MatrixError) -> AsyncStream<SyncDelta> {
@@ -100,6 +110,12 @@ public actor SyncClient {
     }
 
     private func process(_ response: SyncResponse) async throws(MatrixError) -> SyncDelta {
+        let state = syncClientSignposter.beginInterval(
+            "processSyncDelta", id: syncClientSignposter.makeSignpostID(),
+            "joined rooms \(response.rooms?.join.count ?? 0)")
+        defer {
+            syncClientSignposter.endInterval("processSyncDelta", state)
+        }
         var delta = SyncResponseParser.parse(response)
         delta = await applyCrypto(delta)
         try await fanOut(delta)

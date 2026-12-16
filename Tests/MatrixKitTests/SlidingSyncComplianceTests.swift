@@ -49,6 +49,7 @@ struct SlidingSyncComplianceTests {
             await #expect(throws: MatrixError.self) {
                 try await sliding.syncOnce(lists: SlidingSyncClient.defaultLists)
             }
+            #expect(await sliding.lastSuccessfulResponseAt != nil)
             #expect(await sliding.pos == nil)
             await store.allowWrites()
             _ = try await sliding.syncOnce()
@@ -69,6 +70,7 @@ struct SlidingSyncComplianceTests {
             let delta = try await sliding.syncOnce(lists: SlidingSyncClient.defaultLists)
             #expect(delta.nextBatch.value == "p1")
             #expect(await sliding.pos == "p1")
+            #expect(await sliding.lastSuccessfulResponseAt != nil)
             let timeline = delta.joined[RoomId(unchecked: "!a:test")]?.timeline
             #expect(timeline?.map(\.eventId.value) == ["$e1:test"])
         }
@@ -149,6 +151,22 @@ struct SlidingSyncComplianceTests {
             await sliding.stop()
             #expect(seen == ["p1", "p2"])
             #expect(await sliding.isRunning == false)
+            #expect(await sliding.lastSuccessfulResponseAt != nil)
+        }
+    }
+
+    @Test("A failed HTTP response does not advance the response heartbeat")
+    func failedResponseDoesNotAdvanceHeartbeat() async throws {
+        try await withHarness { harness in
+            await harness.setOverride(
+                method: "POST", path: SlidingSyncClient.defaultEndpointPath,
+                response: .matrixError(
+                    code: "M_UNKNOWN", message: "temporary failure", status: 503))
+            let (sliding, _, _) = await harness.slidingSyncClient()
+            await #expect(throws: MatrixError.self) {
+                try await sliding.syncOnce(lists: SlidingSyncClient.defaultLists)
+            }
+            #expect(await sliding.lastSuccessfulResponseAt == nil)
         }
     }
 

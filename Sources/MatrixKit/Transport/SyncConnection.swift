@@ -1,6 +1,9 @@
 import Foundation
 import os
 
+private nonisolated let syncConnectionSignposter = OSSignposter(
+    subsystem: "app.subpop.MatrixKit.performance", category: "SyncResponse")
+
 /// Long-poll `GET /sync` loop yielding raw `SyncResponse` values.
 ///
 /// Owns the `since` cursor and reconnects with exponential backoff on
@@ -10,10 +13,23 @@ public actor SyncConnection {
     private let transport: MatrixTransport
     private let session: Session
     private var currentTask: Task<Void, Never>?
+    private var lastSuccessfulResponseAtValue: Date?
 
     public init(transport: MatrixTransport, session: Session) {
         self.transport = transport
         self.session = session
+    }
+
+    /// Time the most recent decoded `/sync` response arrived, before
+    /// response processing or store application.
+    public var lastSuccessfulResponseAt: Date? {
+        lastSuccessfulResponseAtValue
+    }
+
+    private func recordSuccessfulResponse() {
+        lastSuccessfulResponseAtValue = Date()
+        MatrixKitLog.syncConnection.debug("Sync response received")
+        syncConnectionSignposter.emitEvent("syncResponseReceived")
     }
 
     private func token() async throws(MatrixError) -> String {
@@ -70,6 +86,7 @@ public actor SyncConnection {
                         lane: .sync
                     )
                     if Task.isCancelled { break }
+                    recordSuccessfulResponse()
                     let output = try await process(response)
                     if Task.isCancelled { break }
                     cursor = response.nextBatch
@@ -113,12 +130,14 @@ public actor SyncConnection {
         var query: [String: String] = ["timeout": "\(syncTimeoutMs)"]
         if let since { query["since"] = since.value }
         if let filterJSON { query["filter"] = filterJSON }
-        return try await transport.send(
+        let response: SyncResponse = try await transport.send(
             .get, path: "/_matrix/client/v3/sync",
             query: query, accessToken: try await token(),
             timeoutSeconds: syncTimeoutMs / 1000 + 30,
             lane: .sync
         )
+        recordSuccessfulResponse()
+        return response
     }
 
     /// Stop the loop and finish the stream.

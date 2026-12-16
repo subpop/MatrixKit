@@ -1,6 +1,9 @@
 import Foundation
 import os
 
+private nonisolated let slidingSyncSignposter = OSSignposter(
+    subsystem: "app.subpop.MatrixKit.performance", category: "SlidingSyncProcessing")
+
 /// Sliding sync engine (MSC4186 simplified sliding sync): runs the
 /// `POST` long-poll loop, parses responses, applies deltas to its
 /// sinks, and yields them to subscribers.
@@ -48,6 +51,9 @@ public actor SlidingSyncClient {
     private var activeRequest: (id: UUID, task: Task<SyncDelta, any Error>)?
     private var generation = 0
     private var requestConfigRevision = 0
+    /// Time the most recent decoded sliding-sync response arrived, before
+    /// response processing or store application.
+    public private(set) var lastSuccessfulResponseAt: Date?
     /// To-device stream position. Tracked separately from `pos`;
     /// only advances while E2EE extensions are enabled.
     private var toDeviceSince: String?
@@ -312,6 +318,17 @@ public actor SlidingSyncClient {
         }
         guard requestGeneration == generation, !Task.isCancelled else {
             throw .networkError("Sliding sync request cancelled")
+        }
+        lastSuccessfulResponseAt = Date()
+        MatrixKitLog.slidingSync.debug(
+            "Sync response received rooms=\(response.rooms.count, privacy: .public)")
+        slidingSyncSignposter.emitEvent(
+            "slidingSyncResponseReceived", "rooms \(response.rooms.count)")
+        let processingState = slidingSyncSignposter.beginInterval(
+            "processSlidingSyncResponse", id: slidingSyncSignposter.makeSignpostID(),
+            "rooms \(response.rooms.count)")
+        defer {
+            slidingSyncSignposter.endInterval("processSlidingSyncResponse", processingState)
         }
         MatrixKitLog.slidingSync.debug(
             "Response pos=\(response.pos, privacy: .private) rooms=\(response.rooms.count)")

@@ -29,9 +29,11 @@ struct SyncComplianceTests {
             await world.stageMessage(body: "hello")
             await world.stageMessage(body: "world")
             let (sync, _, _, _) = await harness.syncClient()
+            #expect(await sync.lastSuccessfulResponseAt() == nil)
             let sink = CursorSink()
             await sync.addDeltaSink(sink)
             let delta = try await sync.syncOnce()
+            #expect(await sync.lastSuccessfulResponseAt() != nil)
             #expect(delta.nextBatch.value == "s1")
             #expect(await sink.syncToken?.value == "s1")
             let timeline = delta.joined[RoomId(unchecked: "!room:test")]?.timeline
@@ -203,6 +205,7 @@ struct SyncComplianceTests {
             await sync.stop()
             #expect(seen == ["s1", "s2"])
             #expect(await sync.isRunning == false)
+            #expect(await sync.lastSuccessfulResponseAt() != nil)
         }
     }
 
@@ -242,12 +245,28 @@ struct SyncComplianceTests {
             await #expect(throws: MatrixError.self) {
                 try await sync.syncOnce()
             }
+            #expect(await sync.lastSuccessfulResponseAt() != nil)
             #expect(await store.syncToken == nil)
             let delta = try await sync.syncOnce()
             let requests = await harness.requests.filter { $0.path == "/_matrix/client/v3/sync" }
             #expect(requests.count == 2)
             #expect(requests.allSatisfy { $0.query["since"] == nil })
             #expect(await store.syncToken == delta.nextBatch)
+        }
+    }
+
+    @Test("A failed HTTP response does not advance the response heartbeat")
+    func failedResponseDoesNotAdvanceHeartbeat() async throws {
+        try await withHarness { harness in
+            await harness.setOverride(
+                method: "GET", path: "/_matrix/client/v3/sync",
+                response: .matrixError(
+                    code: "M_UNKNOWN", message: "temporary failure", status: 503))
+            let (sync, _, _, _) = await harness.syncClient()
+            await #expect(throws: MatrixError.self) {
+                try await sync.syncOnce()
+            }
+            #expect(await sync.lastSuccessfulResponseAt() == nil)
         }
     }
 
