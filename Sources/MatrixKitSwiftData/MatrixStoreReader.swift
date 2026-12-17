@@ -514,6 +514,23 @@ public struct MatrixStoreReader: Sendable {
         return try JSONDecoder().decode([String: AnyCodable].self, from: data)
     }
 
+    /// The stored content of one room account-data type in every room
+    /// that has it, keyed by room ID.
+    public func roomAccountData(_ type: String) throws -> [RoomId: [String: AnyCodable]] {
+        let context = ModelContext(modelContainer)
+        let rows = try context.fetch(
+            FetchDescriptor<SDRoomAccountData>(
+                predicate: #Predicate { $0.type == type }))
+        let decoder = JSONDecoder()
+        var result: [RoomId: [String: AnyCodable]] = [:]
+        for row in rows {
+            if let content = try? decoder.decode([String: AnyCodable].self, from: row.content) {
+                result[RoomId(unchecked: row.roomId)] = content
+            }
+        }
+        return result
+    }
+
     /// Maximum canonical-space ancestors followed when collecting packs.
     private static let maxImagePackSpaceDepth = 5
 

@@ -193,6 +193,24 @@ struct StoreReaderTests {
             RoomId(unchecked: "!missing:x")) == nil)
     }
 
+    @Test("Room account data reads back by type across rooms")
+    func roomAccountDataByType() async throws {
+        let (writer, container) = try writer()
+        let config = BasicEvent(
+            type: "m.media_preview_config",
+            content: ["media_previews": .string("off")])
+        try await writer.apply(SyncDelta(
+            nextBatch: BatchToken("s1"),
+            joined: [
+                RoomId(unchecked: "!a:x"): JoinedRoomDelta(accountData: [config]),
+                RoomId(unchecked: "!b:x"): JoinedRoomDelta(accountData: [
+                    BasicEvent(type: "com.example.other", content: [:])
+                ]),
+            ]))
+        let stored = try reader(container).roomAccountData("m.media_preview_config")
+        #expect(stored == [RoomId(unchecked: "!a:x"): ["media_previews": .string("off")]])
+    }
+
     @Test("Event lookup and JSON round-trip a stored event")
     func eventLookup() async throws {
         let (writer, container) = try writer()
