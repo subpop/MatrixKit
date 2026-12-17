@@ -92,6 +92,19 @@ struct RTCSessionResolverTests {
             slots: slot(encrypted: false), entries: [entry(encrypted: false)],
             membership: .join, roomEncrypted: false, joinable: true, joined: ["m1"], unknown: false),
         Case(
+            name: "encrypted membership in an unencrypted room",
+            slots: slot(encrypted: false), entries: [entry()],
+            membership: .join, roomEncrypted: false, joinable: true, joined: [], unknown: false),
+        Case(
+            name: "encrypted room with a slot of unknown encryption",
+            slots: [CallApplication.slotId: [
+                "status": .string("open"),
+                "application": .object(["type": .string("m.call")]),
+                "encryption": .object(["type": .string("org.example.other")]),
+            ]],
+            entries: [entry()],
+            membership: .join, roomEncrypted: true, joinable: false, joined: [], unknown: false),
+        Case(
             name: "unencrypted room with an encrypted slot",
             slots: slot(), entries: [entry(encrypted: false)],
             membership: .join, roomEncrypted: false, joinable: false, joined: [], unknown: false),

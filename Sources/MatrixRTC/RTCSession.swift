@@ -67,7 +67,7 @@ public enum RTCSessionResolver {
     /// - the slot is open and joinable for the room's encryption, and
     ///   its `application.type` matches the member's;
     /// - the event is still sticky at `now`;
-    /// - in an encrypted room, the event was encrypted;
+    /// - the event was encrypted if and only if the room is;
     /// - the sender's room membership is `join`.
     ///
     /// - Parameters:
@@ -102,6 +102,7 @@ public enum RTCSessionResolver {
                     else if member.slotId != slotId { "different slot" }
                     else if member.application?.type != slotApplication { "different application" }
                     else if roomIsEncrypted, entry.event.encryptionInfo == nil { "not encrypted in an encrypted room" }
+                    else if !roomIsEncrypted, entry.event.encryptionInfo != nil { "encrypted in an unencrypted room" }
                     else { nil }
                 if let excluded {
                     MatrixRTCLog.session.info(
