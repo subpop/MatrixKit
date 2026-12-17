@@ -62,6 +62,8 @@ public struct StoredRoomDetail: Hashable, Sendable {
     public var isDirect: Bool
     public var isFavourite: Bool
     public var isEncrypted: Bool
+    /// `join_rule` from `m.room.join_rules`, nil when the room has none.
+    public var joinRule: String?
     public var canonicalAlias: String?
     public var successorRoomId: String?
     /// Pinned event IDs from `m.room.pinned_events` state.
@@ -221,6 +223,7 @@ public struct MatrixStoreReader: Sendable {
             isDirect: room.isDirect,
             isFavourite: room.isFavourite,
             isEncrypted: room.isEncrypted,
+            joinRule: room.joinRule,
             canonicalAlias: room.canonicalAlias,
             successorRoomId: room.successorRoomId,
             pinnedEventIds: room.decodedPinnedEventIds())
