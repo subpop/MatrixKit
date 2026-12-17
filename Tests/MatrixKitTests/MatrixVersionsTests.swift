@@ -55,6 +55,8 @@ struct MatrixVersionsTests {
         // Future unknowns satisfy older requirements.
         SupportsCase(versions: ["v1.0", "v1.99"], query: .v1_10, expected: true),
         SupportsCase(versions: ["v1.0", "v1.99"], query: .latestKnown, expected: true),
+        SupportsCase(versions: ["v1.19"], query: .v1_20, expected: false),
+        SupportsCase(versions: ["v1.19", "v1.20"], query: .v1_20, expected: true),
         // Legacy and malformed entries are ignored.
         SupportsCase(versions: ["r0.0.1", "not-a-version", "v1.5"], query: .v1_5, expected: true),
         SupportsCase(versions: ["r0.0.1", "not-a-version", "v1.5"], query: .v1_6, expected: false),

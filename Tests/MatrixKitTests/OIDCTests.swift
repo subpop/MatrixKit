@@ -211,7 +211,7 @@ struct OIDCTests {
         (MatrixVersion.v1_13, MatrixVersion.v1_0, true),
     ])
     func versions(_ a: MatrixVersion, _ b: MatrixVersion, expected: Bool) {
-        #expect(MatrixVersion.latestKnown == .v1_19)
+        #expect(MatrixVersion.latestKnown == .v1_20)
         #expect(a.isAtLeast(b) == expected)
     }
 

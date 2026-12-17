@@ -22,12 +22,13 @@ public enum MatrixVersion: String, Hashable, Sendable, Codable, CaseIterable {
     case v1_17 = "v1.17"
     case v1_18 = "v1.18"
     case v1_19 = "v1.19"
+    case v1_20 = "v1.20"
 
     /// The minimum version MatrixKit requires from a homeserver.
     public static let minimumSupported: MatrixVersion = .v1_0
 
     /// The newest version MatrixKit targets.
-    public static let latestKnown: MatrixVersion = .v1_19
+    public static let latestKnown: MatrixVersion = .v1_20
 
     /// Whether this version is at least `other`.
     public func isAtLeast(_ other: MatrixVersion) -> Bool {
