@@ -7,7 +7,7 @@ import SwiftData
 /// (never migrated — a full sync rebuilds it), same policy as the
 /// snapshot caches.
 public enum NormalizedStoreVersion {
-    public static let current = 4
+    public static let current = 5
 }
 
 /// A discontinuity immediately before `newerEventId`. Backfill from
@@ -88,6 +88,8 @@ public final class SDRoom {
     public var isFavourite: Bool
     public var isEncrypted: Bool
     public var isDirect: Bool
+    /// `join_rule` from `m.room.join_rules`, nil when the room has none.
+    public var joinRule: String?
     /// Room version from `m.room.create` (`"1"` when omitted there).
     public var roomVersion: String?
     public var canonicalAlias: String?

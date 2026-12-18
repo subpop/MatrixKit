@@ -191,6 +191,27 @@ struct TransportComplianceTests {
         }
     }
 
+    @Test("Homeserver resolution follows a redirected well-known document")
+    func resolveHomeserverFollowsRedirect() async throws {
+        try await withHarness { harness in
+            let baseURL = await harness.baseURL
+            let prefixed = baseURL.appending(path: "prefixed")
+            await harness.setOverride(
+                method: "GET", path: "/.well-known/matrix/client",
+                response: HarnessResponse(
+                    status: 302, headers: ["Location": "/moved/well-known"], body: Data()))
+            await harness.setOverride(
+                method: "GET", path: "/moved/well-known",
+                response: .raw(
+                    #"{"m.homeserver":{"base_url":"\#(prefixed.absoluteString)"}}"#,
+                    status: 200))
+            await harness.setOverride(
+                method: "GET", path: "/prefixed/_matrix/client/versions",
+                response: .raw(#"{"versions":["v1.20"]}"#, status: 200))
+            #expect(await MatrixTransport.resolveHomeserver(declared: baseURL) == prefixed)
+        }
+    }
+
     @Test("Decoding failures name the key and path", arguments: [
         (#"{"access_token":"t","device_id":"D"}"#, "missing key 'user_id'"),
         (#"{"user_id":"@a:b","access_token":null,"device_id":"D"}"#, "missing value"),

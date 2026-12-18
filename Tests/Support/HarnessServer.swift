@@ -137,6 +137,9 @@ private final class HarnessHTTPHandler: ChannelInboundHandler, RemovableChannelH
         headers.add(name: "Content-Type", value: response.headers["Content-Type"] ?? "application/json")
         headers.add(name: "Content-Length", value: String(response.body.count))
         headers.add(name: "Connection", value: "close")
+        if let location = response.headers["Location"] {
+            headers.add(name: "Location", value: location)
+        }
         let head = HTTPResponseHead(version: .http1_1, status: HTTPResponseStatus(statusCode: response.status), headers: headers)
         var buffer = channel.allocator.buffer(capacity: response.body.count)
         buffer.writeBytes(response.body)

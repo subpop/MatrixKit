@@ -1179,6 +1179,8 @@ public actor MatrixStoreWriter {
                 room.avatarURL = event.content["url"]?.stringValue
             case .roomEncryption:
                 room.isEncrypted = true
+            case .roomJoinRules:
+                room.joinRule = event.content["join_rule"]?.stringValue
             case .roomPowerLevels:
                 room.powerLevelsContent = try encoder.encode(event.content)
             case .roomCanonicalAlias:
@@ -1342,6 +1344,8 @@ public actor MatrixStoreWriter {
                         modelContext.insert(row)
                     }
                 }
+            case .roomJoinRules:
+                room.joinRule = event.content["join_rule"]?.stringValue
             case .roomCreate:
                 room.createEventSender = event.sender.value
                 room.createEventContent = try encoder.encode(event.content)

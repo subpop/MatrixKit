@@ -62,6 +62,8 @@ public struct StoredRoomDetail: Hashable, Sendable {
     public var isDirect: Bool
     public var isFavourite: Bool
     public var isEncrypted: Bool
+    /// `join_rule` from `m.room.join_rules`, nil when the room has none.
+    public var joinRule: String?
     public var canonicalAlias: String?
     public var successorRoomId: String?
     /// Pinned event IDs from `m.room.pinned_events` state.
@@ -221,6 +223,7 @@ public struct MatrixStoreReader: Sendable {
             isDirect: room.isDirect,
             isFavourite: room.isFavourite,
             isEncrypted: room.isEncrypted,
+            joinRule: room.joinRule,
             canonicalAlias: room.canonicalAlias,
             successorRoomId: room.successorRoomId,
             pinnedEventIds: room.decodedPinnedEventIds())
@@ -509,6 +512,23 @@ public struct MatrixStoreReader: Sendable {
                 predicate: #Predicate { $0.type == type })).first?.content
         else { return nil }
         return try JSONDecoder().decode([String: AnyCodable].self, from: data)
+    }
+
+    /// The stored content of one room account-data type in every room
+    /// that has it, keyed by room ID.
+    public func roomAccountData(_ type: String) throws -> [RoomId: [String: AnyCodable]] {
+        let context = ModelContext(modelContainer)
+        let rows = try context.fetch(
+            FetchDescriptor<SDRoomAccountData>(
+                predicate: #Predicate { $0.type == type }))
+        let decoder = JSONDecoder()
+        var result: [RoomId: [String: AnyCodable]] = [:]
+        for row in rows {
+            if let content = try? decoder.decode([String: AnyCodable].self, from: row.content) {
+                result[RoomId(unchecked: row.roomId)] = content
+            }
+        }
+        return result
     }
 
     /// Maximum canonical-space ancestors followed when collecting packs.

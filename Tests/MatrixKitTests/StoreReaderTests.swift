@@ -142,7 +142,11 @@ struct StoreReaderTests {
                         StrippedStateEvent(
                             type: "m.room.name", stateKey: "",
                             sender: UserId(unchecked: "@alice:x"),
-                            content: ["name": .string("Invite")])
+                            content: ["name": .string("Invite")]),
+                        StrippedStateEvent(
+                            type: "m.room.join_rules", stateKey: "",
+                            sender: UserId(unchecked: "@alice:x"),
+                            content: ["join_rule": .string("knock")])
                     ],
                     inviter: UserId(unchecked: "@alice:x"))
             ]))
@@ -150,6 +154,8 @@ struct StoreReaderTests {
         #expect(joined.map(\.displayName) == ["Alpha", "Zebra"])
         #expect(invited.map(\.displayName) == ["Invite"])
         #expect(invited.first?.membership == .invite)
+        #expect(try reader(container).roomDetail(
+            RoomId(unchecked: "!c:x"))?.joinRule == "knock")
     }
 
     @Test("Detail carries counts, markers, and flags")
@@ -165,6 +171,9 @@ struct StoreReaderTests {
                     stateEvent(
                         type: "m.room.create",
                         content: ["room_version": .string("12")]),
+                    stateEvent(
+                        type: "m.room.join_rules",
+                        content: ["join_rule": .string("invite")]),
                     memberStateEvent(
                         "@alice:x", membership: "join",
                         displayname: "Alice")
@@ -178,9 +187,28 @@ struct StoreReaderTests {
         #expect(detail.prevBatch == "p1")
         #expect(detail.memberCount == 1)
         #expect(detail.roomVersion == "12")
+        #expect(detail.joinRule == "invite")
         #expect(detail.membership == .join)
         #expect(try reader(container).roomDetail(
             RoomId(unchecked: "!missing:x")) == nil)
+    }
+
+    @Test("Room account data reads back by type across rooms")
+    func roomAccountDataByType() async throws {
+        let (writer, container) = try writer()
+        let config = BasicEvent(
+            type: "m.media_preview_config",
+            content: ["media_previews": .string("off")])
+        try await writer.apply(SyncDelta(
+            nextBatch: BatchToken("s1"),
+            joined: [
+                RoomId(unchecked: "!a:x"): JoinedRoomDelta(accountData: [config]),
+                RoomId(unchecked: "!b:x"): JoinedRoomDelta(accountData: [
+                    BasicEvent(type: "com.example.other", content: [:])
+                ]),
+            ]))
+        let stored = try reader(container).roomAccountData("m.media_preview_config")
+        #expect(stored == [RoomId(unchecked: "!a:x"): ["media_previews": .string("off")]])
     }
 
     @Test("Event lookup and JSON round-trip a stored event")
