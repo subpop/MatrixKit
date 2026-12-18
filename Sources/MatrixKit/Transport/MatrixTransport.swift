@@ -98,6 +98,17 @@ public actor MatrixTransport {
     /// itself flows through them.
     private var tokenRefresher: TokenRefresher?
 
+    /// Round-trip estimate from successful, latency-bound requests.
+    private var latency = LatencyEstimator()
+    /// When the homeserver last answered anything, sync included.
+    private var lastResponseAt: Date?
+
+    /// The connection's current health: a request timeout scaled to
+    /// measured latency, and when the server last answered.
+    public var networkHealth: NetworkHealth {
+        NetworkHealth(requestTimeout: latency.timeout, lastResponseAt: lastResponseAt)
+    }
+
     /// Install the token refresher (wired by `MatrixClient` to
     /// `auth.refresh` plus the session token read).
     public func setTokenRefresher(_ refresher: TokenRefresher?) {
@@ -609,11 +620,19 @@ public actor MatrixTransport {
                     "  body: \(bodyPreview, privacy: .private)"
                 )
             }
+            let started = ContinuousClock.now
             let response = try await clients.client(for: lane).execute(
                 request, timeout: .seconds(Int64(timeoutSeconds)))
             let buffer = try await response.body.collect(upTo: maxBodyBytes)
             let data = Data(buffer.readableBytesView)
             let status = Int(response.status.code)
+            lastResponseAt = Date()
+            // Long-poll sync waits on purpose and media time tracks size,
+            // so neither says anything about latency.
+            let endpoint = Self.endpointKind(for: pathForLog)
+            if endpoint != .sync, endpoint != .media, (200..<300).contains(status) {
+                latency.record(ContinuousClock.now - started)
+            }
             result = "status \(status), responseBytes \(data.count)"
             MatrixKitLog.transport.trace(
                 "← [\(requestID, privacy: .public)] \(status, privacy: .public) \(method.rawValue, privacy: .public) \(pathForLog, privacy: .public) (\(data.count, privacy: .public) bytes)\(kind, privacy: .public)\(laneTag, privacy: .public)"
@@ -717,6 +736,9 @@ public actor MatrixTransport {
         )
         // A proxy in front of the homeserver (e.g. Cloudflare) rejects
         // oversized bodies with a bare 413 and an HTML page.
+        if status == 409 {
+            return .conflict(code: nil, message: nil)
+        }
         if status == 413 {
             return .serverError(
                 code: "M_TOO_LARGE",
@@ -826,6 +848,8 @@ public actor MatrixTransport {
         switch (status, body.errcode) {
         case (429, _):
             return .rateLimited(retryAfter: retryAfter)
+        case (409, _):
+            return .conflict(code: body.errcode, message: body.error)
         case (401, "M_UNKNOWN_TOKEN"), (403, "M_UNKNOWN_TOKEN"):
             return .unknownToken(softLogout: body.softLogout)
         default:

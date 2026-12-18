@@ -21,7 +21,8 @@ public actor SlidingSyncClient {
         "/_matrix/client/unstable/org.matrix.simplified_msc3575/sync"
 
     /// Default sliding window: first 20 rooms with name/avatar/topic/
-    /// encryption/space-graph/image-pack state and 10 timeline events each.
+    /// encryption/space-graph/image-pack/MatrixRTC-slot state and 10
+    /// timeline events each.
     /// Nonisolated so any context can pass it to `start`.
     public static var defaultLists: [String: SlidingSyncList] {
         [
@@ -32,6 +33,7 @@ public actor SlidingSyncClient {
                     ["m.room.topic", ""], ["m.room.encryption", ""],
                     ["m.space.child", "*"], ["m.space.parent", "*"],
                     [ImagePack.roomEventType, "*"],
+                    ["m.rtc.slot", "*"],
                 ],
                 timelineLimit: 10)
         ]
@@ -252,13 +254,17 @@ public actor SlidingSyncClient {
     /// subscriptions. Internal for testability (no network involved).
     /// The typing (MSC4508) and account-data (MSC3959) extensions always
     /// ride along for v2 parity — latest-state semantics mean no cursor
-    /// hazards. E2EE/to-device
+    /// hazards. So does sticky events (MSC4480), mirroring the v3
+    /// `sticky` section that servers always send; a new connection
+    /// resends every unexpired sticky event, so no cursor is kept for
+    /// it. E2EE/to-device
     /// extensions ride along exactly when crypto hooks are installed:
     /// requesting to-device without a consumer would advance past
     /// messages the v3 loop would otherwise deliver.
     func makeRequest(timeoutMs: Int) -> SlidingSyncRequest {
         var extensions = SlidingSyncExtensions(
-            typing: TypingExtension(), accountData: AccountDataExtension())
+            typing: TypingExtension(), accountData: AccountDataExtension(),
+            stickyEvents: StickyEventsExtension())
         if cryptoHooks != nil {
             extensions.e2ee = E2EEExtension()
             extensions.toDevice = ToDeviceExtension(limit: 100, since: toDeviceSince)
@@ -404,6 +410,14 @@ func applySyncCryptoHooks(_ hooks: SyncCryptoHooks?, to delta: SyncDelta) async 
             timeline.append(await decrypt(event, roomId) ?? event)
         }
         joined.timeline = timeline
+        // Sticky events (MSC4354) are usually encrypted; the ephemeral
+        // map keys on the decrypted type and `sticky_key`.
+        var sticky: [MessageEvent] = []
+        sticky.reserveCapacity(joined.sticky.count)
+        for event in joined.sticky {
+            sticky.append(await decrypt(event, roomId) ?? event)
+        }
+        joined.sticky = sticky
         delta.joined[roomId] = joined
     }
     return delta

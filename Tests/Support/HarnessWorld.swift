@@ -865,14 +865,6 @@ public actor HarnessWorld {
 
     // MARK: - RTC
 
-    public func rtcTransports(baseURL: String) -> HarnessResponse {
-        .raw("""
-            {"rtc_transports": [
-              {"type": "livekit", "livekit_service_url": "\(baseURL)"}
-            ]}
-            """)
-    }
-
     public func openIDToken() -> HarnessResponse {
         .json(OpenIDToken(
             accessToken: "openid-tok", tokenType: "Bearer",
@@ -880,30 +872,175 @@ public actor HarnessWorld {
     }
 
     private var delayCounter = 0
-    private var delayedSchedules: [(room: String, type: String, delayMs: Int)] = []
-    private var delayedCancels: [String] = []
+    // MARK: - Delayed events (MSC4140, stable)
 
-    public func scheduleDelayed(roomId: String, type: String, delayMs: Int) -> HarnessResponse {
-        delayCounter += 1
-        delayedSchedules.append((roomId, type, delayMs))
-        return .raw(#"{"delay_id":"d\#(delayCounter)"}"#)
+    /// A stable delayed event as the fake server tracks it.
+    public struct StableDelayed: Sendable {
+        public var owner: String
+        public var roomId: String
+        public var type: String
+        public var stateKey: String?
+        public var stickyDurationMs: Int?
+        public var delayMs: Int
+        public var delayedSinceTs: Int
+        public var content: [String: AnyCodable]
+        /// `"sent"` / `"cancelled"` once finalised.
+        public var outcome: String?
+        public var sentEventId: String?
     }
 
-    public func cancelDelayed(id: String) -> HarnessResponse {
-        delayedCancels.append(id)
+    /// Server limits advertised in `m.delayed_events` and enforced here.
+    public private(set) var delayedMaxDelayMs = 86_400_000
+    public private(set) var delayedMaxScheduled = 10
+    private var stableDelayed: [String: StableDelayed] = [:]
+    /// Fake clock for `delayed_since_ts`; advance to observe restarts.
+    private var delayedClockMs = 1_700_000_000_000
+
+    public func setDelayedLimits(maxDelayMs: Int, maxScheduled: Int) {
+        delayedMaxDelayMs = maxDelayMs
+        delayedMaxScheduled = maxScheduled
+    }
+
+    public func advanceDelayedClock(byMs ms: Int) {
+        delayedClockMs += ms
+    }
+
+    public func stableDelayedEvent(_ id: String) -> StableDelayed? {
+        stableDelayed[id]
+    }
+
+    public func scheduleStableDelayed(
+        bearer: String, roomId: String, type: String, request: HarnessRequest
+    ) -> HarnessResponse {
+        guard let body = try? request.decodeBody([String: AnyCodable].self),
+            case .int(let delayMs)? = body["delay_ms"], delayMs > 0,
+            let content = body["content"]?.objectValue
+        else {
+            return .matrixError(code: "M_BAD_JSON", message: "Invalid delayed event", status: 400)
+        }
+        let stateKey = body["state_key"]?.stringValue
+        let sticky = body["org.matrix.msc4354.sticky_duration_ms"]?.intValue
+        if stateKey != nil, sticky != nil {
+            return .matrixError(
+                code: "M_INVALID_PARAM",
+                message: "state_key and sticky_duration_ms are exclusive", status: 400)
+        }
+        guard delayMs <= delayedMaxDelayMs else {
+            return .matrixError(code: "M_DELAY_TOO_LARGE", message: "Delay too large", status: 400)
+        }
+        let owner = senderOf(bearer: bearer).value
+        let pending = stableDelayed.values.filter { $0.owner == owner && $0.outcome == nil }
+        guard pending.count < delayedMaxScheduled else {
+            return .matrixError(
+                code: "M_LIMIT_EXCEEDED", message: "Too many delayed events", status: 429)
+        }
+        delayCounter += 1
+        let id = "sd\(delayCounter)"
+        stableDelayed[id] = StableDelayed(
+            owner: owner, roomId: roomId, type: type, stateKey: stateKey,
+            stickyDurationMs: sticky, delayMs: delayMs, delayedSinceTs: delayedClockMs,
+            content: content)
+        return .raw(#"{"delay_id":"\#(id)"}"#)
+    }
+
+    public func manageStableDelayed(bearer: String, id: String, action: String) -> HarnessResponse {
+        guard var record = stableDelayed[id], record.owner == senderOf(bearer: bearer).value
+        else {
+            return .matrixError(code: "M_NOT_FOUND", message: "No such delayed event", status: 404)
+        }
+        switch (action, record.outcome) {
+        case ("send", "sent"), ("cancel", "cancelled"):
+            return .json(EmptyResponse())  // idempotent retry
+        case (_, .some):
+            return .matrixError(code: "M_UNKNOWN", message: "Already finalised", status: 409)
+        case ("send", nil):
+            record.outcome = "sent"
+            record.sentEventId = mintWireID().value
+        case ("cancel", nil):
+            record.outcome = "cancelled"
+        case ("restart", nil):
+            record.delayedSinceTs = delayedClockMs
+        default:
+            return .matrixError(code: "M_UNRECOGNIZED", message: "Unknown action", status: 400)
+        }
+        stableDelayed[id] = record
         return .json(EmptyResponse())
     }
 
-    public func recordedDelayedSchedules() -> [(room: String, type: String, delayMs: Int)] {
-        delayedSchedules
+    public func getStableDelayed(bearer: String, id: String) -> HarnessResponse {
+        guard let record = stableDelayed[id], record.owner == senderOf(bearer: bearer).value
+        else {
+            return .matrixError(code: "M_NOT_FOUND", message: "No such delayed event", status: 404)
+        }
+        var body: [String: AnyCodable] = [
+            "delay_id": .string(id),
+            "room_id": .string(record.roomId),
+            "type": .string(record.type),
+            "delay_ms": .int(record.delayMs),
+            "delayed_since_ts": .int(record.delayedSinceTs),
+            "content": .object(record.content),
+        ]
+        if let stateKey = record.stateKey { body["state_key"] = .string(stateKey) }
+        if record.outcome != nil {
+            var finalised: [String: AnyCodable] = ["finalised_ts": .int(delayedClockMs)]
+            if let eventId = record.sentEventId { finalised["event_id"] = .string(eventId) }
+            body["finalised"] = .object(finalised)
+        }
+        return .json(body)
     }
 
-    public func recordedDelayedCancels() -> [String] {
-        delayedCancels
+    // MARK: - LiveKit transport (MSC4195, stable)
+
+    /// `transports` entries for `GET /v1/rtc/transports` (none by default).
+    private var stableRTCTransports: [[String: AnyCodable]] = []
+    private var liveKitTokenRequests: [[String: AnyCodable]] = []
+    private var liveKitDelegations: [[String: AnyCodable]] = []
+    /// When set, delegation requests fail with this errcode (HTTP 400).
+    private var delegationError: String?
+
+    public func setStableRTCTransports(_ transports: [[String: AnyCodable]]) {
+        stableRTCTransports = transports
     }
 
-    public func sfuToken() -> HarnessResponse {
-        .raw(#"{"url": "wss://livekit.test", "jwt": "livekit-jwt"}"#)
+    public func setDelegationError(_ errcode: String?) {
+        delegationError = errcode
+    }
+
+    public func recordedLiveKitTokenRequests() -> [[String: AnyCodable]] { liveKitTokenRequests }
+    public func recordedLiveKitDelegations() -> [[String: AnyCodable]] { liveKitDelegations }
+
+    /// The `GET /v1/rtc/transports` response.
+    public func stableTransportsResponse() -> HarnessResponse {
+        .json(["transports": AnyCodable.array(stableRTCTransports.map(AnyCodable.object))])
+    }
+
+    public func liveKitToken(request: HarnessRequest) -> HarnessResponse {
+        guard let body = try? request.decodeBody([String: AnyCodable].self),
+            body["url"]?.stringValue != nil, body["room_id"]?.stringValue != nil,
+            body["slot_id"]?.stringValue != nil, body["member_id"]?.stringValue != nil
+        else {
+            return .matrixError(code: "M_BAD_JSON", message: "Missing token fields", status: 400)
+        }
+        liveKitTokenRequests.append(body)
+        return .raw(#"{"jwt":"livekit-jwt-\#(liveKitTokenRequests.count)"}"#)
+    }
+
+    public func liveKitDelegate(request: HarnessRequest) -> HarnessResponse {
+        guard let body = try? request.decodeBody([String: AnyCodable].self),
+            body["url"]?.stringValue != nil, body["room_id"]?.stringValue != nil,
+            body["slot_id"]?.stringValue != nil, body["member_id"]?.stringValue != nil,
+            let delayId = body["delay_id"]?.stringValue
+        else {
+            return .matrixError(code: "M_BAD_JSON", message: "Missing delegation fields", status: 400)
+        }
+        if let delegationError {
+            return .matrixError(code: delegationError, message: "Delegation refused", status: 400)
+        }
+        guard stableDelayed[delayId]?.outcome == nil, stableDelayed[delayId] != nil else {
+            return .matrixError(code: "M_INVALID_PARAM", message: "Unknown delay_id", status: 400)
+        }
+        liveKitDelegations.append(body)
+        return .json(EmptyResponse())
     }
 
     // MARK: - OIDC issuer (loopback)
@@ -1153,8 +1290,10 @@ public actor HarnessWorld {
     }
 
     public func capabilitiesGet() -> HarnessResponse {
-        .json(ServerCapabilities(roomVersions: RoomVersionsCapability(
-            default: "11", available: ["11": "Stable"])))
+        .json(ServerCapabilities(
+            roomVersions: RoomVersionsCapability(default: "11", available: ["11": "Stable"]),
+            delayedEvents: DelayedEventsCapability(
+                maxDelayMs: delayedMaxDelayMs, maxScheduled: delayedMaxScheduled)))
     }
 
     // MARK: - To-device

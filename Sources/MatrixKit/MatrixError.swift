@@ -22,6 +22,12 @@ public enum MatrixError: Error, Sendable, Hashable {
     case serverError(code: String, message: String, retryAfter: Duration?)
     /// HTTP 429 — retry after the given delay, if present.
     case rateLimited(retryAfter: Duration?)
+    /// HTTP 409 — the request conflicts with the resource's current
+    /// state. MSC4140 uses it for actions on a delayed event already
+    /// finalised another way (e.g. restarting one that was sent), and
+    /// specifies no `errcode`, so the status is the signal. `code` and
+    /// `message` carry the Matrix error body when the server sent one.
+    case conflict(code: String?, message: String?)
     /// HTTP 401 with `M_UNKNOWN_TOKEN` — the access token is dead.
     /// Carries the response's `soft_logout` hint (nil when absent):
     /// true means re-authentication may revive the session.
@@ -67,6 +73,8 @@ extension MatrixError: CustomStringConvertible {
                 return "Unknown token (soft logout): re-authentication may revive the session"
             }
             return "Unknown token: access token is invalid or expired"
+        case .conflict(let code, let message):
+            return "Conflict (HTTP 409)\(code.map { " [\($0)]" } ?? "")\(message.map { ": \($0)" } ?? "")"
         case .unexpectedStatus(let code, let body): return "Unexpected HTTP \(code): \(body ?? "<empty>")"
         case .syncFailed(let msg): return "Sync failed: \(msg)"
         case .verificationFailed(let msg): return "Verification failed: \(msg)"

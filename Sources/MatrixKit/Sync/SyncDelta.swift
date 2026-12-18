@@ -79,6 +79,10 @@ public struct JoinedRoomDelta: Hashable, Sendable {
     public var heroes: [UserId]
     /// Room-scoped account data (tags, …).
     public var accountData: [BasicEvent]
+    /// Unexpired sticky events delivered outside the timeline (MSC4354).
+    /// Sticky events inside `timeline` stay there; consumers building an
+    /// ephemeral map read both and must tolerate duplicates across syncs.
+    public var sticky: [MessageEvent]
 
     public init(
         timeline: [MessageEvent] = [],
@@ -89,7 +93,8 @@ public struct JoinedRoomDelta: Hashable, Sendable {
         unreadCount: Int? = nil,
         highlightCount: Int? = nil,
         heroes: [UserId] = [],
-        accountData: [BasicEvent] = []
+        accountData: [BasicEvent] = [],
+        sticky: [MessageEvent] = []
     ) {
         self.timeline = timeline
         self.timelineLimited = timelineLimited
@@ -100,6 +105,7 @@ public struct JoinedRoomDelta: Hashable, Sendable {
         self.highlightCount = highlightCount
         self.heroes = heroes
         self.accountData = accountData
+        self.sticky = sticky
     }
 }
 

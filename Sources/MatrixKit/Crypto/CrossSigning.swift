@@ -238,6 +238,28 @@ public actor CrossSigning {
         return Self.deviceSignatureValid(device, selfSigningKey: selfSigning)
     }
 
+    /// Check that `key` is signed by the owner's master key `masterKey`
+    /// (unpadded-base64 Ed25519), as a self-signing key must be (pure).
+    nonisolated static func crossSigningKeySignatureValid(
+        _ key: CrossSigningKey, masterKey: String
+    ) -> Bool {
+        guard
+            let sigB64 = key.signatures?[key.userId]?["ed25519:\(masterKey)"],
+            let signature = Primitives.base64UnpaddedDecode(sigB64),
+            let keyData = Primitives.base64UnpaddedDecode(masterKey)
+        else { return false }
+        let payload: [String: Any] = [
+            "user_id": key.userId,
+            "usage": key.usage,
+            "keys": key.keys,
+        ]
+        guard let canonical = try? CryptoPrimitives.canonicalJSON(payload) else {
+            return false
+        }
+        return SigningKey.verify(
+            signature: signature, for: canonical, publicKey: keyData)
+    }
+
     /// Check a self-signing signature over device keys (pure).
     nonisolated static func deviceSignatureValid(
         _ device: DeviceKeys, selfSigningKey: String

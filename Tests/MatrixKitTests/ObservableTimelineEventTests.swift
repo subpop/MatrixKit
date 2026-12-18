@@ -440,6 +440,100 @@ struct ObservableTimelineEventTests {
         }
     }
 
+    struct RTCSlotCase: Sendable {
+        var stateKey: String
+        var content: [String: AnyCodable]
+        var expectedDescription: String
+    }
+
+    nonisolated static let rtcSlotCases: [RTCSlotCase] = [
+        RTCSlotCase(
+            stateKey: "m.call#room",
+            content: ["status": .string("open"), "application": .object(["type": .string("m.call")])],
+            expectedDescription: "Alice enabled calls"),
+        RTCSlotCase(
+            stateKey: "m.call#room", content: ["status": .string("closed")],
+            expectedDescription: "Alice turned off calls"),
+        RTCSlotCase(
+            stateKey: "m.call#room", content: [:],
+            expectedDescription: "Alice turned off calls"),
+        RTCSlotCase(
+            stateKey: "org.example.whiteboard#main",
+            content: ["status": .string("open")],
+            expectedDescription: "Alice opened a real-time session"),
+    ]
+
+    @Test("MatrixRTC invites and declines read as call events")
+    func rtcRinging() {
+        let invite = messageEvent(
+            type: "org.matrix.msc4075.rtc.notification",
+            content: ["slot_id": .string("m.call#room"), "msc4354_sticky_key": .string("m.call#room")])
+        #expect(ObservableTimelineEvent.make(from: invite, localUser: nil, members: membersFixture()).kind
+            == .callEvent(type: "org.matrix.msc4075.rtc.notification", description: "Alice called"))
+        let decline = messageEvent(type: "org.matrix.msc4310.rtc.decline")
+        #expect(ObservableTimelineEvent.make(from: decline, localUser: nil, members: membersFixture()).kind
+            == .callEvent(type: "org.matrix.msc4310.rtc.decline", description: "Alice declined the call"))
+    }
+
+    @Test("Withdrawn invites are hidden; invites are not")
+    func rtcInviteWithdrawalHidden() {
+        func event(_ id: String, _ content: [String: AnyCodable]) -> MessageEvent {
+            MessageEvent(
+                type: "org.matrix.msc4075.rtc.notification", eventId: EventId(unchecked: id),
+                sender: UserId(unchecked: "@alice:x"), originServerTs: 1_700_000_000_000, content: content)
+        }
+        let invite = event("$invite", [
+            "slot_id": .string("m.call#room"), "msc4354_sticky_key": .string("m.call#room"),
+        ])
+        let withdrawal = event("$withdrawal", ["msc4354_sticky_key": .string("m.call#room")])
+        let rendered = ObservableTimelineEvent.render([invite, withdrawal], members: membersFixture())
+        #expect(rendered.map(\.eventId) == [EventId(unchecked: "$invite")])
+    }
+
+    @Test("MatrixRTC slot changes describe calls being enabled or turned off", arguments: rtcSlotCases)
+    func rtcSlot(row: RTCSlotCase) {
+        let event = messageEvent(type: "m.rtc.slot", stateKey: row.stateKey, content: row.content)
+        let wrapper = ObservableTimelineEvent.make(
+            from: event, localUser: nil, members: membersFixture())
+        #expect(wrapper.kind == .state(type: "m.rtc.slot", description: row.expectedDescription))
+    }
+
+    struct RTCMemberCase: Sendable {
+        var content: [String: AnyCodable]
+        var expectedDescription: String
+    }
+
+    nonisolated static let rtcMemberCases: [RTCMemberCase] = [
+        RTCMemberCase(
+            content: [
+                "slot_id": .string("m.call#room"),
+                "member": .object(["id": .string("abc"), "membership": .string("join")]),
+                "application": .object(["type": .string("m.call")]),
+            ],
+            expectedDescription: "Alice joined the call"),
+        RTCMemberCase(
+            content: [
+                "slot_id": .string("m.call#room"),
+                "member": .object(["id": .string("abc"), "membership": .string("leave")]),
+                "leave_reason": .object(["code": .string("leave")]),
+            ],
+            expectedDescription: "Alice left the call"),
+        RTCMemberCase(
+            content: [
+                "slot_id": .string("org.example.whiteboard#main"),
+                "member": .object(["id": .string("abc"), "membership": .string("join")]),
+            ],
+            expectedDescription: "Alice joined a real-time session"),
+    ]
+
+    @Test("MatrixRTC memberships describe joining and leaving calls", arguments: rtcMemberCases)
+    func rtcMember(row: RTCMemberCase) {
+        let event = messageEvent(type: "m.rtc.member", content: row.content)
+        let wrapper = ObservableTimelineEvent.make(
+            from: event, localUser: nil, members: membersFixture())
+        #expect(wrapper.kind == .callEvent(type: "m.rtc.member", description: row.expectedDescription))
+    }
+
     struct PollEndCase: Sendable {
         var type: String
     }

@@ -42,6 +42,14 @@ public enum EventType: Hashable, Sendable {
     case callSelectAnswer
     case callSDPStreamMetadataChanged
     case callMember
+    case rtcSlot
+    case rtcMember
+    /// MatrixRTC invite ("ringing"), MSC4075's unstable name; stable
+    /// `m.rtc.invite`.
+    case rtcInvite
+    /// Decline of a MatrixRTC invite, MSC4075's unstable name (from
+    /// MSC4310); stable `m.rtc.decline`.
+    case rtcDecline
     case typing
     case receipt
     case presence
@@ -83,6 +91,10 @@ public enum EventType: Hashable, Sendable {
         case .callSelectAnswer: return "m.call.select_answer"
         case .callSDPStreamMetadataChanged: return "m.call.sdp_stream_metadata_changed"
         case .callMember: return "org.matrix.msc3401.call.member"
+        case .rtcSlot: return "m.rtc.slot"
+        case .rtcMember: return "m.rtc.member"
+        case .rtcInvite: return "org.matrix.msc4075.rtc.notification"
+        case .rtcDecline: return "org.matrix.msc4310.rtc.decline"
         case .typing: return "m.typing"
         case .receipt: return "m.receipt"
         case .presence: return "m.presence"
@@ -126,6 +138,10 @@ public enum EventType: Hashable, Sendable {
         case "m.call.select_answer": self = .callSelectAnswer
         case "m.call.sdp_stream_metadata_changed": self = .callSDPStreamMetadataChanged
         case "org.matrix.msc3401.call.member", "m.call.member": self = .callMember
+        case "m.rtc.slot": self = .rtcSlot
+        case "m.rtc.member": self = .rtcMember
+        case "org.matrix.msc4075.rtc.notification": self = .rtcInvite
+        case "org.matrix.msc4310.rtc.decline": self = .rtcDecline
         case "m.typing": self = .typing
         case "m.receipt": self = .receipt
         case "m.presence": self = .presence

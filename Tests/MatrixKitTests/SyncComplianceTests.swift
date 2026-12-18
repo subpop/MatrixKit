@@ -54,6 +54,20 @@ struct SyncComplianceTests {
         }
     }
 
+    @Test("Sync reports a chosen presence, and the server default otherwise")
+    func syncPresence() async throws {
+        try await withHarness { harness in
+            let (sync, _, _, _) = await harness.syncClient()
+            _ = try await sync.syncOnce()
+            await sync.setPresence(.unavailable)
+            _ = try await sync.syncOnce()
+            await sync.setPresence(nil)
+            _ = try await sync.syncOnce()
+            let syncs = await harness.requests.filter { $0.path == "/_matrix/client/v3/sync" }
+            #expect(syncs.map { $0.query["set_presence"] } == [nil, "unavailable", nil])
+        }
+    }
+
     @Test("Sync sends the stored cursor as since")
     func sinceCursor() async throws {
         try await withHarness { harness in

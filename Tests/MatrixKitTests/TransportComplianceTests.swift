@@ -177,6 +177,27 @@ struct TransportComplianceTests {
         }
     }
 
+    @Test("HTTP 409 maps to conflict with or without a Matrix error body", arguments: [
+        (#"{"errcode":"M_UNKNOWN","error":"Already finalised"}"#,
+         MatrixError.conflict(code: "M_UNKNOWN", message: "Already finalised")),
+        ("", MatrixError.conflict(code: nil, message: nil)),
+        (#"{"error":"no errcode"}"#, MatrixError.conflict(code: nil, message: nil)),
+    ])
+    func conflictMapping(body: String, expected: MatrixError) async throws {
+        try await withHarness { harness in
+            let (auth, _, _) = await harness.authClient()
+            await harness.setOverride(
+                method: "GET", path: "/_matrix/client/v3/account/whoami",
+                response: .raw(body, status: 409))
+            do {
+                _ = try await auth.whoAmI()
+                Issue.record("expected throw")
+            } catch let error as MatrixError {
+                #expect(error == expected)
+            }
+        }
+    }
+
     @Test("Homeserver resolution adopts, validates, and falls back")
     func resolveHomeserver() async throws {
         try await withHarness { harness in

@@ -431,14 +431,37 @@ public actor RoomCrypto {
     /// registered for self-decryption: the sender never receives its own
     /// `m.room_key`, so without this the sync echo of sent events would
     /// stay undecryptable. Pass the staged local-echo transaction ID so
-    /// sync confirms the echo instead of duplicating it.
+    /// sync confirms the echo instead of duplicating it. A
+    /// `stickyDurationMs` makes the event sticky (MSC4354).
     @discardableResult
     public func sendEncryptedContent(
         _ roomId: RoomId, _ content: any Encodable & Sendable,
         eventType: String = EventType.roomMessage.rawValue,
         deviceId: DeviceId? = nil,
-        transactionId: TransactionId = .random()
+        transactionId: TransactionId = .random(),
+        stickyDurationMs: Int? = nil
     ) async throws(MatrixError) -> EventId {
+        let envelope = try await encryptContent(
+            roomId, content, eventType: eventType, deviceId: deviceId)
+        // Stickiness is top-level PDU metadata, so it rides on the
+        // `m.room.encrypted` envelope rather than the ciphertext.
+        return try await sender.sendEvent(
+            roomId, eventType: Self.roomEncryptedType, content: envelope,
+            transactionId: transactionId, stickyDurationMs: stickyDurationMs)
+    }
+
+    /// Encrypt `content` as an event of `eventType` under the room's
+    /// outbound session and return the `m.room.encrypted` envelope
+    /// without sending it — for payloads sent later by someone else,
+    /// such as delayed events (MSC4140). The same session rules apply
+    /// as for `sendEncryptedContent`: call `ensureShared(roomId:users:)`
+    /// first. Members who join before the server sends the envelope
+    /// only decrypt it if they later receive this session.
+    public func encryptContent(
+        _ roomId: RoomId, _ content: any Encodable & Sendable,
+        eventType: String = EventType.roomMessage.rawValue,
+        deviceId: DeviceId? = nil
+    ) async throws(MatrixError) -> [String: AnyCodable] {
         var session = outboundSession(for: roomId)
         let inboundKey = "\(roomId.value)|\(session.id)"
         if inbound[inboundKey] == nil {
@@ -529,11 +552,9 @@ public actor RoomCrypto {
         if let deviceId {
             content["device_id"] = .string(deviceId.value)
         }
-        let eventId = try await sender.sendEvent(
-            roomId, eventType: Self.roomEncryptedType, content: content,
-            transactionId: transactionId)
+        // The ratchet advanced, so persist whether or not a send follows.
         await markPersistDirty()
-        return eventId
+        return content
     }
 
     /// Share the room's current outbound session (created if needed) with
@@ -612,6 +633,14 @@ public actor RoomCrypto {
         try await sharer.sendEncrypted(
             eventType: Self.roomKeyType, content: content,
             to: user, devices: devices)
+    }
+
+    /// The validated origin of an inbound session, if known. Origins can
+    /// be learned after an event was decrypted (see
+    /// `scheduleAttribution`), so this may be newer than an event's
+    /// `encryptionInfo`.
+    public func sessionOrigin(roomId: RoomId, sessionId: String) -> SessionOrigin? {
+        origins["\(roomId.value)|\(sessionId)"]
     }
 
     /// Current outbound session ID for a room, if one exists. Test seam
@@ -1218,7 +1247,18 @@ public actor RoomCrypto {
             type: type, eventId: event.eventId, sender: event.sender,
             roomId: event.roomId ?? roomId, stateKey: event.stateKey,
             originServerTs: event.originServerTs, content: content,
-            unsigned: event.unsigned)
+            unsigned: event.unsigned, sticky: event.sticky,
+            encryptionInfo: encryptionInfo(roomId: roomId, sessionId: sessionId))
+    }
+
+    /// The session's validated origin for a decrypted event. Keys are nil
+    /// while the origin is unknown (see `scheduleAttribution`).
+    private func encryptionInfo(roomId: RoomId, sessionId: String) -> EventEncryptionInfo {
+        let origin = origins["\(roomId.value)|\(sessionId)"]
+        return EventEncryptionInfo(
+            sessionId: sessionId, senderCurve25519: origin?.senderKey,
+            senderEd25519: origin?.claimedEd25519,
+            isForwarded: !(origin?.forwardingChain.isEmpty ?? true))
     }
 }
 
@@ -1258,7 +1298,8 @@ public protocol RoomEventSender: Actor {
         _ roomId: RoomId,
         eventType: String,
         content: any Encodable & Sendable,
-        transactionId: TransactionId
+        transactionId: TransactionId,
+        stickyDurationMs: Int?
     ) async throws(MatrixError) -> EventId
 }
 

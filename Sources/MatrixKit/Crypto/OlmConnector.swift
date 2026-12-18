@@ -661,6 +661,48 @@ public actor OlmConnector {
         return nil
     }
 
+    /// The published device of `user` whose keys are `curve25519` and,
+    /// when given, `ed25519`, with its cross-signing status. The device
+    /// record must carry its own signature. Cross-signed means signed by
+    /// the user's self-signing key, itself signed by their master key.
+    /// Nil when no matching device is published; throws when the key
+    /// query fails.
+    public func senderDevice(
+        of user: UserId, curve25519: String, ed25519: String?
+    ) async throws(MatrixError) -> SenderDevice? {
+        let response = try await keys.queryKeys(users: [user])
+        for (id, device) in response.deviceKeys[user.value] ?? [:] {
+            guard
+                device.userId == user.value, device.deviceId == id,
+                device.keys["curve25519:\(id)"] == curve25519,
+                let deviceEd25519 = device.keys["ed25519:\(id)"],
+                ed25519 == nil || ed25519 == deviceEd25519,
+                Self.isSelfSigned(device, ed25519: deviceEd25519)
+            else { continue }
+            return SenderDevice(
+                userId: user, deviceId: DeviceId(id), curve25519: curve25519,
+                ed25519: deviceEd25519,
+                isCrossSigned: Self.isCrossSigned(device, in: response))
+        }
+        return nil
+    }
+
+    /// Whether `device` chains to its owner's master key through their
+    /// self-signing key.
+    private static func isCrossSigned(_ device: DeviceKeys, in query: KeyQueryResponse) -> Bool {
+        guard
+            let master = query.masterKeys?[device.userId],
+            master.userId == device.userId, master.usage.contains("master"),
+            let masterKey = master.keys.first(where: { $0.key.hasPrefix("ed25519:") })?.value,
+            let selfSigning = query.selfSigningKeys?[device.userId],
+            selfSigning.userId == device.userId, selfSigning.usage.contains("self_signing"),
+            let selfSigningKey = selfSigning.keys
+                .first(where: { $0.key.hasPrefix("ed25519:") })?.value
+        else { return false }
+        return CrossSigning.crossSigningKeySignatureValid(selfSigning, masterKey: masterKey)
+            && CrossSigning.deviceSignatureValid(device, selfSigningKey: selfSigningKey)
+    }
+
     /// Whether `device` is signed by its own Ed25519 key.
     private static func isSelfSigned(_ device: DeviceKeys, ed25519: String) -> Bool {
         guard

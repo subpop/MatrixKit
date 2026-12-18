@@ -107,6 +107,7 @@ public actor MatrixStoreWriter {
             try upsertAccountData(type: event.type, content: event.content)
         }
         try pushDirectFlags()
+        try deleteExpiredSticky(now: .now)
         try saveSyncDelta()
         publish(changes)
     }
@@ -140,6 +141,7 @@ public actor MatrixStoreWriter {
             try upsertAccountData(type: event.type, content: event.content)
         }
         try pushDirectFlags()
+        try deleteExpiredSticky(now: .now)
         try saveSyncDelta()
         publish(changes)
     }
@@ -290,6 +292,7 @@ public actor MatrixStoreWriter {
             try applyEphemeral(delta.ephemeral, room: room)
         }
         try applyRoomAccountData(delta.accountData, room: room)
+        try ingestSticky(delta, roomId: roomId, receivedAt: .now)
         // A nil count means the server omitted it (e.g. a receipt-only
         // update), not that it dropped to zero.
         if let unread = delta.unreadCount, room.unread != unread {
@@ -343,6 +346,9 @@ public actor MatrixStoreWriter {
         try applyRoomAccountData(delta.accountData, room: room)
         room.membership = Membership.leave.rawValue
         room.inviterId = nil
+        // Sticky events are only delivered to joined users; a left room's
+        // ephemeral maps would only go stale.
+        try removeStickyEvents(roomId: roomId)
     }
 
     private func applyKnock(_ delta: KnockedRoomDelta, roomId: String) throws {
@@ -791,23 +797,42 @@ public actor MatrixStoreWriter {
     // MARK: - Decryption support
 
     /// Stored events still ciphertext, as value types for a decryptor
-    /// running outside the writer.
+    /// running outside the writer. Includes sticky events awaiting a
+    /// room key that are not also timeline rows.
     public func encryptedEvents(roomId: RoomId) throws -> [MessageEvent] {
         let id = roomId.value
         let type = RoomCrypto.roomEncryptedType
         let rows = try modelContext.fetch(
             FetchDescriptor<SDRoomEvent>(
                 predicate: #Predicate { $0.roomId == id && $0.type == type }))
-        return rows.compactMap { try? decodeEvent($0) }
+        var events = rows.compactMap { try? decodeEvent($0) }
+        let timelineIds = Set(events.map(\.eventId))
+        let sticky = try modelContext.fetch(
+            FetchDescriptor<SDStickyEvent>(
+                predicate: #Predicate { $0.roomId == id && $0.type == type }))
+        events += sticky.compactMap { row in
+            guard let event = try? decoder.decode(MessageEvent.self, from: row.event),
+                !timelineIds.contains(event.eventId)
+            else { return nil }
+            return event
+        }
+        return events
     }
 
     /// Write back a decrypted event, matching the ciphertext row by ID.
+    /// A pending sticky row with the same ID is promoted into its
+    /// ephemeral map (or dropped when the plaintext has no `sticky_key`).
     public func replaceEvent(_ event: MessageEvent, roomId: RoomId) throws {
         let id = event.eventId.value
+        try promoteStickyEvent(event)
         guard let row = try modelContext.fetch(
             FetchDescriptor<SDRoomEvent>(
                 predicate: #Predicate { $0.eventId == id })).first
-        else { return }
+        else {
+            // Sticky-only events have no timeline row to rewrite.
+            if modelContext.hasChanges { try modelContext.save() }
+            return
+        }
         row.type = event.type
         row.sender = event.sender.value
         row.stateKey = event.stateKey
@@ -822,6 +847,119 @@ public actor MatrixStoreWriter {
         row.relType = flags.relType
         row.threadRootId = flags.threadRootId
         try modelContext.save()
+    }
+
+    // MARK: - Sticky events (MSC4354)
+
+    /// Record a joined room's sticky events: the `sticky` section plus
+    /// sticky events inside the timeline (the server sends each in only
+    /// one of the two). Events arrive decrypted when keys were known;
+    /// ciphertext is kept so a late room key can promote it. Incoming
+    /// redactions end the stickiness of their targets.
+    private func ingestSticky(
+        _ delta: JoinedRoomDelta, roomId: String, receivedAt: Date
+    ) throws {
+        let candidates = delta.sticky + delta.timeline.filter { $0.sticky != nil }
+        for event in candidates {
+            try upsertSticky(event, roomId: roomId, receivedAt: receivedAt)
+        }
+        let redacted = (delta.timeline + delta.sticky)
+            .filter { EventType(rawValue: $0.type) == .redaction }
+            .compactMap { $0.redacts?.value }
+        for target in redacted {
+            try deleteSticky(#Predicate { $0.eventId == target })
+        }
+    }
+
+    private func upsertSticky(
+        _ event: MessageEvent, roomId: String, receivedAt: Date
+    ) throws {
+        let room = RoomId(unchecked: roomId)
+        let isCiphertext = event.type == RoomCrypto.roomEncryptedType
+        let expiresAt: Date
+        let stickyKey: String?
+        if let entry = StickyMapEntry(event: event, roomId: room, receivedAt: receivedAt) {
+            expiresAt = entry.expiresAt
+            stickyKey = entry.key.stickyKey
+        } else if isCiphertext,
+            let duration = event.sticky?.durationMs, duration > 0,
+            let remaining = event.stickyDurationRemainingMs
+        {
+            expiresAt = receivedAt.addingTimeInterval(Double(remaining) / 1000)
+            stickyKey = nil
+        } else {
+            // Not sticky now, or plaintext outside any ephemeral map.
+            return
+        }
+        let id = event.eventId.value
+        let data = try encoder.encode(event)
+        let info = try event.encryptionInfo.map { try encoder.encode($0) }
+        if let row = try modelContext.fetch(
+            FetchDescriptor<SDStickyEvent>(predicate: #Predicate { $0.eventId == id })
+        ).first {
+            // A repeat delivery: never regress a decrypted row to
+            // ciphertext, otherwise take the fresher remaining duration.
+            guard !(isCiphertext && row.stickyKey != nil) else { return }
+            row.type = event.type
+            row.stickyKey = stickyKey
+            row.expiresAt = expiresAt
+            row.event = data
+            row.encryptionInfo = info
+            return
+        }
+        modelContext.insert(SDStickyEvent(
+            eventId: id, roomId: roomId, sender: event.sender.value,
+            type: event.type, stickyKey: stickyKey, expiresAt: expiresAt, event: data,
+            encryptionInfo: info))
+    }
+
+    /// Fold a late decryption into a pending sticky row, keeping the
+    /// row's own `sticky`, `unsigned`, and expiry: timeline rows do not
+    /// persist `sticky`, so the decrypted copy may lack it.
+    private func promoteStickyEvent(_ decrypted: MessageEvent) throws {
+        let id = decrypted.eventId.value
+        guard
+            decrypted.type != RoomCrypto.roomEncryptedType,
+            let row = try modelContext.fetch(
+                FetchDescriptor<SDStickyEvent>(predicate: #Predicate { $0.eventId == id })
+            ).first,
+            row.stickyKey == nil,
+            var stored = try? decoder.decode(MessageEvent.self, from: row.event)
+        else { return }
+        guard let stickyKey = decrypted.stickyKey else {
+            modelContext.delete(row)
+            return
+        }
+        stored.type = decrypted.type
+        stored.content = decrypted.content
+        row.type = decrypted.type
+        row.stickyKey = stickyKey
+        row.event = try encoder.encode(stored)
+        row.encryptionInfo = try decrypted.encryptionInfo.map { try encoder.encode($0) }
+    }
+
+    /// Drop sticky events whose stickiness ended by `now` and save.
+    /// Delta application prunes on its own; call this to reclaim rows
+    /// between syncs.
+    public func pruneExpiredStickyEvents(now: Date) throws {
+        try deleteExpiredSticky(now: now)
+        if modelContext.hasChanges { try modelContext.save() }
+    }
+
+    private func deleteExpiredSticky(now: Date) throws {
+        try deleteSticky(#Predicate { $0.expiresAt <= now })
+    }
+
+    private func removeStickyEvents(roomId: String) throws {
+        try deleteSticky(#Predicate { $0.roomId == roomId })
+    }
+
+    /// Fetch-then-delete rather than a batch delete, so rows inserted
+    /// earlier in the same unsaved delta are matched too.
+    private func deleteSticky(_ predicate: Predicate<SDStickyEvent>) throws {
+        for row in try modelContext.fetch(FetchDescriptor(predicate: predicate)) {
+            modelContext.delete(row)
+        }
     }
 
     /// All stored events for a room, oldest first, as value types.
@@ -1137,6 +1275,10 @@ public actor MatrixStoreWriter {
                     stateKey: packKey, content: event.content, room: room)
                 continue
             }
+            if event.type == Self.rtcSlotEventType, let slotId = event.stateKey {
+                try applyRTCSlot(slotId: slotId, content: event.content, room: room)
+                continue
+            }
             switch EventType(rawValue: event.type) {
             case .roomMember:
                 let data = try encoder.encode(event.content)
@@ -1230,6 +1372,71 @@ public actor MatrixStoreWriter {
 
     /// Upserts a room's image pack, or deletes it when its content was
     /// cleared.
+    /// Store a slot fetched from the server for a room whose stored
+    /// state predates slot persistence. Only fills a missing row, so
+    /// state from sync always wins; empty content is ignored.
+    public func adoptRTCSlot(
+        roomId: RoomId, slotId: String, content: [String: AnyCodable]
+    ) throws {
+        guard !content.isEmpty else { return }
+        let key = "\(roomId.value)|\(slotId)"
+        guard try modelContext.fetch(
+            FetchDescriptor<SDRoomRTCSlot>(predicate: #Predicate { $0.key == key })
+        ).isEmpty else { return }
+        let row = SDRoomRTCSlot(
+            roomId: roomId.value, stateKey: slotId, content: try encoder.encode(content))
+        // Attach to an existing room only: adopting must not create rooms.
+        let id = roomId.value
+        row.room = try modelContext.fetch(
+            FetchDescriptor<SDRoom>(predicate: #Predicate { $0.roomId == id })).first
+        modelContext.insert(row)
+        try modelContext.save()
+    }
+
+    /// Record a slot this client just set on the server, ahead of its
+    /// sync echo, so slot-dependent reads (call availability, MatrixRTC
+    /// membership) see it at once. Overwrites the stored row; the echo
+    /// carries the same content.
+    public func recordSentRTCSlot(
+        roomId: RoomId, slotId: String, content: [String: AnyCodable]
+    ) throws {
+        let id = roomId.value
+        let room = try modelContext.fetch(
+            FetchDescriptor<SDRoom>(predicate: #Predicate { $0.roomId == id })).first
+        guard let room else {
+            try adoptRTCSlot(roomId: roomId, slotId: slotId, content: content)
+            return
+        }
+        try applyRTCSlot(slotId: slotId, content: content, room: room)
+        try modelContext.save()
+    }
+
+    /// `m.rtc.slot` (MSC4143). Spelled out here because MatrixRTC sits
+    /// above the store.
+    static let rtcSlotEventType = "m.rtc.slot"
+
+    /// Store or clear one slot. Empty (redacted or cleared) content
+    /// removes the row: an absent slot is closed.
+    private func applyRTCSlot(
+        slotId: String, content: [String: AnyCodable], room: SDRoom
+    ) throws {
+        let key = "\(room.roomId)|\(slotId)"
+        let existing = try modelContext.fetch(
+            FetchDescriptor<SDRoomRTCSlot>(predicate: #Predicate { $0.key == key })).first
+        if content.isEmpty {
+            if let existing { modelContext.delete(existing) }
+            return
+        }
+        let data = try encoder.encode(content)
+        if let existing {
+            existing.content = data
+        } else {
+            let row = SDRoomRTCSlot(roomId: room.roomId, stateKey: slotId, content: data)
+            row.room = room
+            modelContext.insert(row)
+        }
+    }
+
     private func applyImagePack(
         stateKey: String, content: [String: AnyCodable], room: SDRoom
     ) throws {

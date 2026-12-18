@@ -151,6 +151,12 @@ public actor SyncClient {
     }
 
     /// Stop the sync loop.
+    /// The presence syncing reports (`set_presence`); nil for the server's
+    /// default (online). Takes effect from the next sync request.
+    public func setPresence(_ presence: Presence?) async {
+        await connection.setPresence(presence)
+    }
+
     public func stop() async {
         await connection.stop()
         MatrixKitLog.sync.info("Sync stopped")
