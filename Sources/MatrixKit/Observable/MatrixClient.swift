@@ -341,7 +341,8 @@ public final class MatrixClient {
 
     /// Start a browser-based OIDC login (native apps). Returns the pending
     /// authorization; the caller opens the URL and completes via
-    /// `completeOIDCBrowserLogin`. The transport is owned by the pending
+    /// `completeOIDCBrowserLogin`, or abandons it via
+    /// `cancelOIDCBrowserLogin`. The transport is owned by the pending
     /// authorization (shut down automatically on failure).
     /// The homeserver URL is resolved through `.well-known/matrix/client`
     /// discovery first (falls back to the declared URL on any failure).
@@ -429,6 +430,14 @@ public final class MatrixClient {
             try? await authorization.transport.shutdown()
             throw error
         }
+    }
+
+    /// Abandon a browser-based OIDC login that will not be completed
+    /// (the user cancelled the browser, or the redirect was unusable).
+    /// Shuts down the transport owned by the pending authorization; call
+    /// this instead of dropping it, which would trap in AsyncHTTPClient.
+    public static func cancelOIDCBrowserLogin(_ authorization: OIDCAuthorization) async {
+        try? await authorization.transport.shutdown()
     }
 
     /// Restore a client from existing tokens (e.g. Keychain).
