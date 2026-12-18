@@ -65,6 +65,36 @@ struct PowerLevelTests {
         #expect(updated["events"]?.objectValue?["m.room.name"] == .int(50))
     }
 
+    @Test("Call thresholds inherit the state and message defaults")
+    func rtcDefaults() {
+        let settings = RoomPowerLevelSettings.parse(powerContent(
+            eventsDefault: 10, stateDefault: 60))
+        #expect(settings.rtcSlot == nil)
+        #expect(settings.rtcMember == nil)
+        #expect(settings.effectiveRTCSlot == 60)
+        #expect(settings.effectiveRTCMember == 10)
+    }
+
+    @Test("Call thresholds parse overrides")
+    func rtcOverrides() {
+        let settings = RoomPowerLevelSettings.parse(powerContent(
+            events: ["m.rtc.slot": 100, "m.rtc.member": 50]))
+        #expect(settings.effectiveRTCSlot == 100)
+        #expect(settings.effectiveRTCMember == 50)
+    }
+
+    @Test("Applying writes call overrides only when set")
+    func rtcApplying() {
+        let content = powerContent(events: ["m.rtc.member": 50])
+        let untouched = RoomPowerLevelSettings.parse(content).applying(to: content)
+        #expect(untouched["events"]?.objectValue?["m.rtc.slot"] == nil)
+        #expect(untouched["events"]?.objectValue?["m.rtc.member"] == .int(50))
+
+        let updated = RoomPowerLevelSettings(rtcSlot: 0).applying(to: [:])
+        #expect(updated["events"]?.objectValue?["m.rtc.slot"] == .int(0))
+        #expect(updated["events"]?.objectValue?["m.rtc.member"] == nil)
+    }
+
     struct PermissionCase: Sendable {
         var user: String
         var check: @Sendable (RoomPermissions) -> Bool

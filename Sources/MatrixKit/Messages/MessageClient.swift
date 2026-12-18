@@ -19,16 +19,21 @@ public actor MessageClient {
     // MARK: - Send
 
     /// Send a raw event payload (`PUT /rooms/{roomId}/send/{type}/{txnId}`).
+    /// A `stickyDurationMs` makes the event sticky (MSC4354): the server
+    /// pushes it to all joined servers and delivers it to all joined
+    /// clients for that long, clamped to one hour. Must be positive.
     @discardableResult
     public func sendEvent(
         _ roomId: RoomId,
         eventType: String = EventType.roomMessage.rawValue,
         content: any Encodable & Sendable,
-        transactionId: TransactionId = .random()
+        transactionId: TransactionId = .random(),
+        stickyDurationMs: Int? = nil
     ) async throws(MatrixError) -> EventId {
         let response: SendEventResponse = try await transport.send(
             .put,
             path: "/_matrix/client/v3/rooms/\(roomId.pathSegmentEncoded)/send/\(eventType.pathSegmentEncoded)/\(transactionId.value.pathSegmentEncoded)",
+            query: stickyDurationMs.map { [StickyEvents.sendQueryParameter: "\($0)"] },
             body: content,
             accessToken: try await token()
         )

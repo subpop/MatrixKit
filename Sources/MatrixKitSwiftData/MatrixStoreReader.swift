@@ -511,6 +511,58 @@ public struct MatrixStoreReader: Sendable {
         return try JSONDecoder().decode([String: AnyCodable].self, from: data)
     }
 
+    /// Stored `m.rtc.slot` state content in `roomId`, keyed by slot ID
+    /// (MSC4143). Interpretation is left to MatrixRTC.
+    public func rtcSlotContents(roomId: RoomId) throws -> [String: [String: AnyCodable]] {
+        let context = ModelContext(modelContainer)
+        let id = roomId.value
+        let rows = try context.fetch(FetchDescriptor<SDRoomRTCSlot>(
+            predicate: #Predicate { $0.roomId == id }))
+        let decoder = JSONDecoder()
+        var result: [String: [String: AnyCodable]] = [:]
+        for row in rows {
+            if let content = try? decoder.decode([String: AnyCodable].self, from: row.content) {
+                result[row.stateKey] = content
+            }
+        }
+        return result
+    }
+
+    /// The MSC4354 ephemeral map for `type` in `roomId` at `now`: the
+    /// winning sticky event per `(sender, sticky_key)`, sorted by sender
+    /// then sticky key. Entries expire on their own; consumers that
+    /// track membership over time should re-read at the earliest
+    /// `expiresAt` among the results.
+    public func stickyMap(
+        roomId: RoomId, type: String, now: Date = .now
+    ) throws -> [StickyMapEntry] {
+        let context = ModelContext(modelContainer)
+        let id = roomId.value
+        let rows = try context.fetch(FetchDescriptor<SDStickyEvent>(
+            predicate: #Predicate {
+                $0.roomId == id && $0.type == type && $0.stickyKey != nil
+                    && $0.expiresAt > now
+            }))
+        let decoder = JSONDecoder()
+        let entries = rows.compactMap { row -> StickyMapEntry? in
+            guard
+                let stickyKey = row.stickyKey,
+                var event = try? decoder.decode(MessageEvent.self, from: row.event)
+            else { return nil }
+            event.encryptionInfo = row.encryptionInfo.flatMap {
+                try? decoder.decode(EventEncryptionInfo.self, from: $0)
+            }
+            return StickyMapEntry(
+                key: StickyMapKey(
+                    roomId: roomId, sender: UserId(unchecked: row.sender),
+                    type: row.type, stickyKey: stickyKey),
+                event: event, expiresAt: row.expiresAt)
+        }
+        return StickyEventMap.resolve(entries, now: now).values.sorted {
+            ($0.key.sender.value, $0.key.stickyKey) < ($1.key.sender.value, $1.key.stickyKey)
+        }
+    }
+
     /// Maximum canonical-space ancestors followed when collecting packs.
     private static let maxImagePackSpaceDepth = 5
 

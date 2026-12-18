@@ -74,6 +74,41 @@ public struct ToDeviceExtension: Hashable, Sendable, Codable {
     }
 }
 
+/// Sticky events extension knobs (MSC4480).
+///
+/// MSC4480 is unstable, so the extension uses MSC4354's historical
+/// prefix (`name`) rather than the stable `sticky_events`. The events
+/// it carries use the stable `sticky` and
+/// `unsigned.sticky_duration_remaining_ms` fields. Delivery is reliable
+/// but may repeat: a repeated `pos`, a new connection (including after
+/// `M_UNKNOWN_POS`), or a room re-entering scope resends unexpired
+/// sticky events, so consumers must tolerate duplicates.
+public struct StickyEventsExtension: Hashable, Sendable, Codable {
+    /// Wire name of the extension while MSC4480 is unstable.
+    public static let name = "org.matrix.msc4354.sticky_events"
+
+    /// Request sticky events.
+    public var enabled: Bool
+    /// Max events per room per response (server default 100, minimum 1;
+    /// the server may lower it). Nil uses the server default.
+    public var limit: Int?
+    /// List keys the extension applies to. Nil matches all lists.
+    public var lists: [String]?
+    /// Subscribed room IDs the extension applies to. Nil matches all
+    /// subscriptions.
+    public var rooms: [String]?
+
+    public init(
+        enabled: Bool = true, limit: Int? = nil,
+        lists: [String]? = nil, rooms: [String]? = nil
+    ) {
+        self.enabled = enabled
+        self.limit = limit
+        self.lists = lists
+        self.rooms = rooms
+    }
+}
+
 /// Requested extensions (`extensions`).
 public struct SlidingSyncExtensions: Hashable, Sendable, Codable {
     /// E2EE extension (device lists).
@@ -86,17 +121,22 @@ public struct SlidingSyncExtensions: Hashable, Sendable, Codable {
     /// Global account data (MSC3959), such as the user's `m.direct` and
     /// `m.image_pack.rooms`.
     public var accountData: AccountDataExtension?
+    /// Sticky events (MSC4480, unstable), the sliding sync counterpart
+    /// of the v3 `sticky` section.
+    public var stickyEvents: StickyEventsExtension?
 
     public init(
         e2ee: E2EEExtension? = nil,
         toDevice: ToDeviceExtension? = nil,
         typing: TypingExtension? = nil,
-        accountData: AccountDataExtension? = nil
+        accountData: AccountDataExtension? = nil,
+        stickyEvents: StickyEventsExtension? = nil
     ) {
         self.e2ee = e2ee
         self.toDevice = toDevice
         self.typing = typing
         self.accountData = accountData
+        self.stickyEvents = stickyEvents
     }
 
     private enum CodingKeys: String, CodingKey {
@@ -104,6 +144,9 @@ public struct SlidingSyncExtensions: Hashable, Sendable, Codable {
         case toDevice = "to_device"
         case typing
         case accountData = "account_data"
+        // Must match `StickyEventsExtension.name` (raw values must be
+        // literals); a test pins the two together.
+        case stickyEvents = "org.matrix.msc4354.sticky_events"
     }
 }
 
@@ -517,6 +560,15 @@ public enum SlidingSyncResponseParser {
                 content: ["user_ids": .array(userIds.map { .string($0.value) })]))
             joined[roomId] = delta
         }
+        for (roomId, events) in stickyEvents(in: response.extensions) {
+            // Servers only send sticky events for joined rooms; ignore
+            // any that arrive alongside a non-joined membership.
+            guard invited[roomId] == nil, knocked[roomId] == nil, left[roomId] == nil
+            else { continue }
+            var delta = joined[roomId] ?? JoinedRoomDelta()
+            delta.sticky.append(contentsOf: events)
+            joined[roomId] = delta
+        }
         return SyncDelta(
             nextBatch: BatchToken(response.pos), liveEventIds: liveEventIds,
             joined: joined,
@@ -582,6 +634,33 @@ public enum SlidingSyncResponseParser {
         }
         let lists = extensions["e2ee"]?.objectValue?["device_lists"]?.objectValue
         return (toDevice, users(lists?["changed"]), users(lists?["left"]))
+    }
+
+    /// Parse the sticky events extension (MSC4480): room ID to the
+    /// sticky events delivered for it. Malformed events are skipped
+    /// individually so one bad event cannot drop the rest.
+    static func stickyEvents(
+        in extensions: [String: AnyCodable]?
+    ) -> [RoomId: [MessageEvent]] {
+        guard
+            let rooms = extensions?[StickyEventsExtension.name]?
+                .objectValue?["rooms"]?.objectValue
+        else { return [:] }
+        var result: [RoomId: [MessageEvent]] = [:]
+        for (roomId, value) in rooms {
+            let events = (value.objectValue?["events"]?.arrayValue ?? []).compactMap {
+                event -> MessageEvent? in
+                guard
+                    let data = try? JSONEncoder().encode(event),
+                    let decoded = try? JSONDecoder().decode(MessageEvent.self, from: data)
+                else { return nil }
+                return decoded
+            }
+            if !events.isEmpty {
+                result[RoomId(unchecked: roomId)] = events
+            }
+        }
+        return result
     }
 
     /// Parse the typing extension (MSC4508): room ID to currently

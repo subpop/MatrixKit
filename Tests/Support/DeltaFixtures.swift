@@ -167,3 +167,27 @@ public func joinedTimelineDelta(
                 timeline: events, unreadCount: unreadCount)
         ])
 }
+
+/// A sticky `m.rtc.member`-style event (MSC4354) for ephemeral map tests.
+/// Pass `type: "m.room.encrypted"` with `stickyKey: nil` for ciphertext.
+public func stickyEvent(
+    _ id: String,
+    sender: String = "@alice:x",
+    type: String = "m.rtc.member",
+    stickyKey: String? = "member1",
+    ts: Int = 1_700_000_000_000,
+    durationMs: Int = 3_600_000,
+    remainingMs: Int? = 3_000_000,
+    content: [String: AnyCodable] = [:]
+) -> MessageEvent {
+    var body = content
+    if let stickyKey { body["msc4354_sticky_key"] = .string(stickyKey) }
+    return MessageEvent(
+        type: type,
+        eventId: EventId(unchecked: "$\(id)"),
+        sender: UserId(unchecked: sender),
+        originServerTs: ts,
+        content: body,
+        unsigned: remainingMs.map { ["msc4354_sticky_duration_ttl_ms": .int($0)] },
+        sticky: StickyInfo(durationMs: durationMs))
+}

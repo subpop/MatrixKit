@@ -106,6 +106,8 @@ public struct JoinedRoomSync: Hashable, Sendable, Codable {
     public var unreadNotifications: UnreadNotifications?
     /// Heroes and member counts for name fallback.
     public var summary: RoomSummary?
+    /// Unexpired sticky events from before the timeline window (MSC4354).
+    public var sticky: StickyChunk?
 
     public init(
         timeline: TimelineChunk? = nil,
@@ -113,7 +115,8 @@ public struct JoinedRoomSync: Hashable, Sendable, Codable {
         ephemeral: EphemeralChunk? = nil,
         accountData: AccountDataChunk? = nil,
         unreadNotifications: UnreadNotifications? = nil,
-        summary: RoomSummary? = nil
+        summary: RoomSummary? = nil,
+        sticky: StickyChunk? = nil
     ) {
         self.timeline = timeline
         self.state = state
@@ -121,6 +124,7 @@ public struct JoinedRoomSync: Hashable, Sendable, Codable {
         self.accountData = accountData
         self.unreadNotifications = unreadNotifications
         self.summary = summary
+        self.sticky = sticky
     }
 
     private enum CodingKeys: String, CodingKey {
@@ -130,6 +134,31 @@ public struct JoinedRoomSync: Hashable, Sendable, Codable {
         case accountData = "account_data"
         case unreadNotifications = "unread_notifications"
         case summary
+        case sticky = "msc4354_sticky"  // StickyEvents.syncSection
+    }
+}
+
+/// The `sticky` section of a joined room in `/sync` (MSC4354).
+///
+/// Holds unexpired sticky events that fall before the timeline window.
+/// A sticky event in `timeline.events` is not repeated here, but the
+/// same event can arrive in the timeline of one response and here in a
+/// later one (or vice versa), so consumers must tolerate duplicates.
+public struct StickyChunk: Hashable, Sendable, Codable {
+    /// Unexpired sticky events.
+    public var events: [MessageEvent]
+
+    public init(events: [MessageEvent] = []) {
+        self.events = events
+    }
+
+    public init(from decoder: any Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        self.events = try container.decodeIfPresent([MessageEvent].self, forKey: .events) ?? []
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case events
     }
 }
 

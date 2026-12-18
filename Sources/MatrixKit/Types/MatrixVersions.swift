@@ -115,6 +115,8 @@ public struct ServerCapabilities: Hashable, Sendable, Codable {
     public var threePIDChanges: BoolCapability?
     /// Whether `POST /login/get_token` is available.
     public var getLoginToken: BoolCapability?
+    /// Delayed event limits (`m.delayed_events`, MSC4140).
+    public var delayedEvents: DelayedEventsCapability?
 
     public init(
         roomVersions: RoomVersionsCapability? = nil,
@@ -122,7 +124,8 @@ public struct ServerCapabilities: Hashable, Sendable, Codable {
         setDisplayName: BoolCapability? = nil,
         setAvatarURL: BoolCapability? = nil,
         threePIDChanges: BoolCapability? = nil,
-        getLoginToken: BoolCapability? = nil
+        getLoginToken: BoolCapability? = nil,
+        delayedEvents: DelayedEventsCapability? = nil
     ) {
         self.roomVersions = roomVersions
         self.changePassword = changePassword
@@ -130,6 +133,7 @@ public struct ServerCapabilities: Hashable, Sendable, Codable {
         self.setAvatarURL = setAvatarURL
         self.threePIDChanges = threePIDChanges
         self.getLoginToken = getLoginToken
+        self.delayedEvents = delayedEvents
     }
 
     /// Whether the account password may be changed (default when
@@ -143,6 +147,9 @@ public struct ServerCapabilities: Hashable, Sendable, Codable {
     public var canChangeThreePIDs: Bool { threePIDChanges?.enabled ?? true }
     /// The server default for new rooms, if advertised.
     public var defaultRoomVersion: String? { roomVersions?.default }
+    /// Whether delayed events (MSC4140) can be scheduled. An absent
+    /// capability means disabled, as does a zero limit.
+    public var supportsDelayedEvents: Bool { delayedEvents?.isEnabled ?? false }
 
     private enum OuterKeys: String, CodingKey { case capabilities }
 
@@ -153,6 +160,7 @@ public struct ServerCapabilities: Hashable, Sendable, Codable {
         case setAvatarURL = "m.set_avatar_url"
         case threePIDChanges = "m.3pid_changes"
         case getLoginToken = "m.get_login_token"
+        case delayedEvents = "m.delayed_events"
     }
 
     public init(from decoder: any Decoder) throws {
@@ -169,6 +177,7 @@ public struct ServerCapabilities: Hashable, Sendable, Codable {
             setAvatarURL = nil
             threePIDChanges = nil
             getLoginToken = nil
+            delayedEvents = nil
             return
         }
         roomVersions = try capabilities.decodeIfPresent(
@@ -183,6 +192,10 @@ public struct ServerCapabilities: Hashable, Sendable, Codable {
             BoolCapability.self, forKey: .threePIDChanges)
         getLoginToken = try capabilities.decodeIfPresent(
             BoolCapability.self, forKey: .getLoginToken)
+        // Lenient: a malformed new capability reads as absent (disabled)
+        // rather than failing the whole capabilities response.
+        delayedEvents = try? capabilities.decodeIfPresent(
+            DelayedEventsCapability.self, forKey: .delayedEvents)
     }
 
     public func encode(to encoder: any Encoder) throws {
@@ -195,6 +208,32 @@ public struct ServerCapabilities: Hashable, Sendable, Codable {
         try capabilities.encodeIfPresent(setAvatarURL, forKey: .setAvatarURL)
         try capabilities.encodeIfPresent(threePIDChanges, forKey: .threePIDChanges)
         try capabilities.encodeIfPresent(getLoginToken, forKey: .getLoginToken)
+        try capabilities.encodeIfPresent(delayedEvents, forKey: .delayedEvents)
+    }
+}
+
+/// The `m.delayed_events` capability (MSC4140): limits the server
+/// enforces on delayed events. Either limit being zero (or missing)
+/// disables the feature.
+public struct DelayedEventsCapability: Hashable, Sendable, Codable {
+    /// Maximum allowed `delay_ms`.
+    public var maxDelayMs: Int?
+    /// Maximum delayed events one user may have scheduled at once.
+    public var maxScheduled: Int?
+
+    public init(maxDelayMs: Int?, maxScheduled: Int?) {
+        self.maxDelayMs = maxDelayMs
+        self.maxScheduled = maxScheduled
+    }
+
+    /// Whether both limits allow at least one delayed event.
+    public var isEnabled: Bool {
+        (maxDelayMs ?? 0) > 0 && (maxScheduled ?? 0) > 0
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case maxDelayMs = "max_delay_ms"
+        case maxScheduled = "max_scheduled"
     }
 }
 

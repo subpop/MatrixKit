@@ -16,6 +16,12 @@
     "%@ changed their avatar" : {
       "comment" : "Timeline description: a user changed their profile picture. The argument is the user's name."
     },
+    "%@ closed a real-time session" : {
+      "comment" : "Timeline description: a user closed a non-call MatrixRTC session slot. The argument is the user's name."
+    },
+    "%@ enabled calls" : {
+      "comment" : "Timeline description: a user turned on calls in the room. The argument is the user's name."
+    },
     "%@ ended the call" : {
       "comment" : "Timeline description: a user ended or rejected a call. The argument is the user's name."
     },
@@ -28,8 +34,23 @@
     "%@ joined" : {
       "comment" : "Timeline description: a user joined the room. The argument is the user's name."
     },
+    "%@ joined a real-time session" : {
+      "comment" : "Timeline description: a user joined a non-call MatrixRTC session. The argument is the user's name."
+    },
+    "%@ joined the call" : {
+      "comment" : "Timeline description: a user joined a call. The argument is the user's name."
+    },
     "%@ left" : {
       "comment" : "Timeline description: a user left the room. The argument is the user's name."
+    },
+    "%@ left a real-time session" : {
+      "comment" : "Timeline description: a user left a non-call MatrixRTC session. The argument is the user's name."
+    },
+    "%@ left the call" : {
+      "comment" : "Timeline description: a user left a call. The argument is the user's name."
+    },
+    "%@ opened a real-time session" : {
+      "comment" : "Timeline description: a user opened a non-call MatrixRTC session slot. The argument is the user's name."
     },
     "%@ removed %@" : {
       "comment" : "Timeline description: a user removed another from the room. Arguments: the remover, the removed user."
@@ -51,6 +72,9 @@
     },
     "%@ started a call" : {
       "comment" : "Timeline description: a user started a call. The argument is the user's name."
+    },
+    "%@ turned off calls" : {
+      "comment" : "Timeline description: a user turned off calls in the room. The argument is the user's name."
     },
     "%@ updated an image pack" : {
       "comment" : "Timeline description: a user changed an image pack that has no name. The argument is the user's name."

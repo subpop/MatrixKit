@@ -22,7 +22,8 @@ public enum SyncResponseParser {
                 unreadCount: sync.unreadNotifications?.notificationCount,
                 highlightCount: sync.unreadNotifications?.highlightCount,
                 heroes: sync.summary?.heroes ?? [],
-                accountData: sync.accountData?.events ?? []
+                accountData: sync.accountData?.events ?? [],
+                sticky: sync.sticky?.events ?? []
             )
         }
         for (roomIdString, sync) in response.rooms?.invite ?? [:] {

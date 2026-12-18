@@ -42,6 +42,8 @@ public enum EventType: Hashable, Sendable {
     case callSelectAnswer
     case callSDPStreamMetadataChanged
     case callMember
+    case rtcSlot
+    case rtcMember
     case typing
     case receipt
     case presence
@@ -83,6 +85,8 @@ public enum EventType: Hashable, Sendable {
         case .callSelectAnswer: return "m.call.select_answer"
         case .callSDPStreamMetadataChanged: return "m.call.sdp_stream_metadata_changed"
         case .callMember: return "org.matrix.msc3401.call.member"
+        case .rtcSlot: return "m.rtc.slot"
+        case .rtcMember: return "m.rtc.member"
         case .typing: return "m.typing"
         case .receipt: return "m.receipt"
         case .presence: return "m.presence"
@@ -126,6 +130,8 @@ public enum EventType: Hashable, Sendable {
         case "m.call.select_answer": self = .callSelectAnswer
         case "m.call.sdp_stream_metadata_changed": self = .callSDPStreamMetadataChanged
         case "org.matrix.msc3401.call.member", "m.call.member": self = .callMember
+        case "m.rtc.slot": self = .rtcSlot
+        case "m.rtc.member": self = .rtcMember
         case "m.typing": self = .typing
         case "m.receipt": self = .receipt
         case "m.presence": self = .presence

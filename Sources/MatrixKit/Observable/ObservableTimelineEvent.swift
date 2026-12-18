@@ -722,6 +722,16 @@ public final class ObservableTimelineEvent {
             return .callEvent(
                 type: event.type,
                 description: String(localized: "\(name) updated call participation", bundle: .module, comment: "Timeline description: a user joined or left a call. The argument is the user's name."))
+        case .rtcSlot:
+            return .state(
+                type: event.type,
+                description: rtcSlotDescription(
+                    for: event, name: displayName(for: event.sender)))
+        case .rtcMember:
+            return .callEvent(
+                type: event.type,
+                description: rtcMemberDescription(
+                    for: event, name: displayName(for: event.sender)))
         case .callInvite, .callAnswer, .callHangup, .callReject:
             let name = displayName(for: event.sender)
             if let description = callDescription(for: EventType(rawValue: event.type), name: name) {
@@ -863,6 +873,40 @@ public final class ObservableTimelineEvent {
         case .callHangup, .callReject: String(localized: "\(name) ended the call", bundle: .module, comment: "Timeline description: a user ended or rejected a call. The argument is the user's name.")
         default: nil
         }
+    }
+
+    /// Whether a MatrixRTC event belongs to an `m.call` slot. Slot state
+    /// keys and member `slot_id`s are `<application>#<id>`; leave events
+    /// carry no `application`, so the slot ID is the reliable signal.
+    private static func isCallSlot(_ slotId: String?) -> Bool {
+        slotId?.hasPrefix("m.call#") ?? false
+    }
+
+    /// An `m.rtc.slot` change: opened (`status: open`) or closed. Empty
+    /// or redacted content counts as closed.
+    private static func rtcSlotDescription(for event: MessageEvent, name: String) -> String {
+        let isOpen = event.content["status"]?.stringValue == "open"
+        if isCallSlot(event.stateKey) {
+            return isOpen
+                ? String(localized: "\(name) enabled calls", bundle: .module, comment: "Timeline description: a user turned on calls in the room. The argument is the user's name.")
+                : String(localized: "\(name) turned off calls", bundle: .module, comment: "Timeline description: a user turned off calls in the room. The argument is the user's name.")
+        }
+        return isOpen
+            ? String(localized: "\(name) opened a real-time session", bundle: .module, comment: "Timeline description: a user opened a non-call MatrixRTC session slot. The argument is the user's name.")
+            : String(localized: "\(name) closed a real-time session", bundle: .module, comment: "Timeline description: a user closed a non-call MatrixRTC session slot. The argument is the user's name.")
+    }
+
+    /// An `m.rtc.member` join or leave.
+    private static func rtcMemberDescription(for event: MessageEvent, name: String) -> String {
+        let isJoin = event.content["member"]?.objectValue?["membership"]?.stringValue == "join"
+        if isCallSlot(event.content["slot_id"]?.stringValue) {
+            return isJoin
+                ? String(localized: "\(name) joined the call", bundle: .module, comment: "Timeline description: a user joined a call. The argument is the user's name.")
+                : String(localized: "\(name) left the call", bundle: .module, comment: "Timeline description: a user left a call. The argument is the user's name.")
+        }
+        return isJoin
+            ? String(localized: "\(name) joined a real-time session", bundle: .module, comment: "Timeline description: a user joined a non-call MatrixRTC session. The argument is the user's name.")
+            : String(localized: "\(name) left a real-time session", bundle: .module, comment: "Timeline description: a user left a non-call MatrixRTC session. The argument is the user's name.")
     }
 
     private static func mediaInfo(in content: [String: AnyCodable]) -> MediaInfo? {
