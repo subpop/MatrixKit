@@ -99,6 +99,106 @@ struct RoomCryptoTests {
         #expect(decrypted?.sender == aliceUser)
     }
 
+    @Test("decryption keeps the top-level sticky object (MSC4354)")
+    func decryptKeepsSticky() async throws {
+        let (room, aliceUser, bobUser) = try roomFixture()
+        let (alice, bob, aliceSharer, aliceSender) = try wirePair()
+        await aliceSharer.setDevices([bobUser.value: ["BOB"]])
+        try await alice.shareRoomKey(roomId: room, users: [bobUser])
+        let shares = await aliceSharer.shares
+        await bob.receiveRoomKey(BasicEvent(
+            type: "m.room_key", sender: aliceUser,
+            content: shares[0].content))
+        _ = try await alice.sendEncryptedContent(room, MessageContent.markdown("sticky"))
+        let sent = await aliceSender.sent
+        let wire = MessageEvent(
+            type: sent[0].type, eventId: EventId(unchecked: "$e1"),
+            sender: aliceUser, roomId: room, originServerTs: 1,
+            content: sent[0].content,
+            unsigned: ["sticky_duration_remaining_ms": .int(1_000)],
+            sticky: StickyInfo(durationMs: 3_600_000))
+        let decrypted = await bob.decryptRoomEvent(wire, in: room)
+        #expect(decrypted?.sticky == StickyInfo(durationMs: 3_600_000))
+        #expect(decrypted?.stickyDurationRemainingMs == 1_000)
+    }
+
+    struct ProvenanceCase: Sendable, CustomTestStringConvertible {
+        var name: String
+        /// Olm-validated origin of the room key, if any.
+        var olmOrigin: OlmOrigin?
+        var testDescription: String { name }
+    }
+
+    static let provenanceCases: [ProvenanceCase] = [
+        ProvenanceCase(name: "room key without a validated origin", olmOrigin: nil),
+        ProvenanceCase(
+            name: "room key received over Olm",
+            olmOrigin: OlmOrigin(curve25519: "SELFEDKEY", ed25519: "ALICEED")),
+    ]
+
+    @Test("decryption attaches the session's encryption info", arguments: provenanceCases)
+    func decryptAttachesEncryptionInfo(_ c: ProvenanceCase) async throws {
+        let (room, aliceUser, bobUser) = try roomFixture()
+        let (alice, bob, aliceSharer, aliceSender) = try wirePair()
+        await aliceSharer.setDevices([bobUser.value: ["BOB"]])
+        try await alice.shareRoomKey(roomId: room, users: [bobUser])
+        let shares = await aliceSharer.shares
+        var key = BasicEvent(type: "m.room_key", sender: aliceUser, content: shares[0].content)
+        key.olmOrigin = c.olmOrigin
+        await bob.receiveRoomKey(key)
+        _ = try await alice.sendEncryptedContent(room, MessageContent.markdown("hi"))
+        let sent = await aliceSender.sent
+        let sessionId = try #require(sent[0].content["session_id"]?.stringValue)
+        let wire = MessageEvent(
+            type: sent[0].type, eventId: EventId(unchecked: "$e1"),
+            sender: aliceUser, roomId: room, originServerTs: 1, content: sent[0].content)
+        let info = try #require(await bob.decryptRoomEvent(wire, in: room)?.encryptionInfo)
+        #expect(info.sessionId == sessionId)
+        #expect(info.senderCurve25519 == c.olmOrigin?.curve25519)
+        #expect(info.senderEd25519 == c.olmOrigin?.ed25519)
+        #expect(info.hasKnownOrigin == (c.olmOrigin != nil))
+        #expect(!info.isForwarded)
+        #expect(await bob.sessionOrigin(roomId: room, sessionId: sessionId)?.senderKey
+            == c.olmOrigin?.curve25519)
+        // Encryption info is local metadata: it never reaches the JSON.
+        let json = try JSONEncoder().encode(try #require(await bob.decryptRoomEvent(wire, in: room)))
+        #expect(!String(decoding: json, as: UTF8.self).contains("session_id"))
+    }
+
+    @Test("encryptContent returns a decryptable envelope without sending")
+    func encryptWithoutSend() async throws {
+        let (room, aliceUser, bobUser) = try roomFixture()
+        let (alice, bob, aliceSharer, aliceSender) = try wirePair()
+        await aliceSharer.setDevices([bobUser.value: ["BOB"]])
+        try await alice.shareRoomKey(roomId: room, users: [bobUser])
+        let shares = await aliceSharer.shares
+        await bob.receiveRoomKey(BasicEvent(
+            type: "m.room_key", sender: aliceUser, content: shares[0].content))
+        let envelope = try await alice.encryptContent(
+            room, ["sticky_key": AnyCodable.string("m1")], eventType: "m.rtc.member",
+            deviceId: DeviceId("ALICE"))
+        #expect(await aliceSender.sent.isEmpty)
+        #expect(envelope["algorithm"] == .string("m.megolm.v1.aes-sha2"))
+        #expect(envelope["device_id"] == .string("ALICE"))
+        let wire = MessageEvent(
+            type: "m.room.encrypted", eventId: EventId(unchecked: "$d1"),
+            sender: aliceUser, roomId: room, originServerTs: 1, content: envelope)
+        let decrypted = await bob.decryptRoomEvent(wire, in: room)
+        #expect(decrypted?.type == "m.rtc.member")
+        #expect(decrypted?.content["sticky_key"] == .string("m1"))
+    }
+
+    @Test("encrypted send forwards the sticky duration to the envelope")
+    func encryptedSendSticky() async throws {
+        let (room, _, _) = try roomFixture()
+        let (alice, _, _, sender) = try wirePair()
+        _ = try await alice.sendEncryptedContent(
+            room, ["sticky_key": AnyCodable.string("m1")], eventType: "m.rtc.member",
+            stickyDurationMs: 3_600_000)
+        _ = try await alice.sendEncryptedContent(room, MessageContent.markdown("plain"))
+        #expect(await sender.stickyDurations == [3_600_000, nil])
+    }
+
     @Test("sender decrypts its own sent events, in order")
     func selfDecrypt() async throws {
         let (room, aliceUser, _) = try roomFixture()

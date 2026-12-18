@@ -272,6 +272,44 @@ public final class SDRoomEvent {
     }
 }
 
+/// An unexpired sticky event (MSC4354), the backing for ephemeral maps.
+///
+/// Sticky events arrive once per sync stream, so they are persisted to
+/// survive relaunches; every unexpired candidate is kept and the map
+/// winner is resolved on read (`StickyEventMap`). Rows still holding
+/// ciphertext have no `stickyKey` until a late room key decrypts them.
+@Model
+public final class SDStickyEvent {
+    @Attribute(.unique) public var eventId: String
+    public var roomId: String
+    public var sender: String
+    /// Decrypted event type, or `m.room.encrypted` while pending.
+    public var type: String
+    /// `content.sticky_key`; nil while the event is still ciphertext.
+    public var stickyKey: String?
+    /// Local time the event stops being sticky.
+    public var expiresAt: Date
+    /// JSON-encoded `MessageEvent`, including `sticky` and `unsigned`.
+    public var event: Data
+    /// JSON-encoded `EventEncryptionInfo` from decryption, which the
+    /// event JSON never carries. Nil for plaintext or pending rows.
+    public var encryptionInfo: Data?
+
+    public init(
+        eventId: String, roomId: String, sender: String, type: String,
+        stickyKey: String?, expiresAt: Date, event: Data, encryptionInfo: Data? = nil
+    ) {
+        self.eventId = eventId
+        self.roomId = roomId
+        self.sender = sender
+        self.type = type
+        self.stickyKey = stickyKey
+        self.expiresAt = expiresAt
+        self.event = event
+        self.encryptionInfo = encryptionInfo
+    }
+}
+
 /// Space-graph edge kind, stored as `SDRoomEdge.kind`.
 public enum SDEdgeKind: String, Sendable, CaseIterable {
     /// `owner` lists `peer` via `m.space.child`.

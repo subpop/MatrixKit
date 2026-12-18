@@ -81,6 +81,8 @@ public actor FakeSharer: RoomKeySharer {
 /// Shared fake (moved from `RoomCryptoTests`).
 public actor FakeRoomSender: RoomEventSender {
     public var sent: [(room: String, type: String, content: [String: AnyCodable], txn: String)] = []
+    /// `stickyDurationMs` per send, parallel to `sent`.
+    public var stickyDurations: [Int?] = []
     private var counter = 0
 
     public init() {}
@@ -88,19 +90,22 @@ public actor FakeRoomSender: RoomEventSender {
     /// Clear the log between table rows sharing one sender.
     public func reset() {
         sent = []
+        stickyDurations = []
     }
 
     public func sendEvent(
         _ roomId: RoomId,
         eventType: String,
         content: any Encodable & Sendable,
-        transactionId: TransactionId
+        transactionId: TransactionId,
+        stickyDurationMs: Int?
     ) async throws(MatrixError) -> EventId {
         guard let dict = content as? [String: AnyCodable] else {
             throw .encodingError("FakeRoomSender only handles dict content")
         }
         counter += 1
         sent.append((roomId.value, eventType, dict, transactionId.value))
+        stickyDurations.append(stickyDurationMs)
         return EventId(unchecked: "$fake\(counter)")
     }
 }

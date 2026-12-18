@@ -416,6 +416,21 @@ public struct EncryptedFile: Hashable, Sendable, Codable {
     }
 }
 
+/// The top-level `sticky` object on a sticky event (MSC4354).
+public struct StickyInfo: Hashable, Sendable, Codable {
+    /// Requested stickiness in milliseconds. Servers clamp it to one
+    /// hour. Absent or non-positive values mean the event is not sticky.
+    public var durationMs: Int?
+
+    public init(durationMs: Int?) {
+        self.durationMs = durationMs
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case durationMs = "duration_ms"
+    }
+}
+
 /// A timeline message event as decoded from sync or `/messages`.
 public struct MessageEvent: Hashable, Sendable, Codable {
     /// Matrix event type (`m.room.message`, `m.room.member`, …).
@@ -436,6 +451,12 @@ public struct MessageEvent: Hashable, Sendable, Codable {
     public var content: [String: AnyCodable]
     /// Server-supplied metadata (transaction IDs, `redacted_because`, …).
     public var unsigned: [String: AnyCodable]?
+    /// Top-level `sticky` object (MSC4354), present on sticky events.
+    /// Not protected from redaction: a redacted event loses it.
+    public var sticky: StickyInfo?
+    /// How the event was encrypted, set locally by decryption. Never
+    /// encoded or decoded, so the wire and stored JSON are unchanged.
+    public var encryptionInfo: EventEncryptionInfo? = nil
 
     public init(
         type: String,
@@ -446,7 +467,9 @@ public struct MessageEvent: Hashable, Sendable, Codable {
         redacts: EventId? = nil,
         originServerTs: Int,
         content: [String: AnyCodable],
-        unsigned: [String: AnyCodable]? = nil
+        unsigned: [String: AnyCodable]? = nil,
+        sticky: StickyInfo? = nil,
+        encryptionInfo: EventEncryptionInfo? = nil
     ) {
         self.type = type
         self.eventId = eventId
@@ -457,6 +480,8 @@ public struct MessageEvent: Hashable, Sendable, Codable {
         self.originServerTs = originServerTs
         self.content = content
         self.unsigned = unsigned
+        self.sticky = sticky
+        self.encryptionInfo = encryptionInfo
     }
 
     private enum CodingKeys: String, CodingKey {
@@ -469,6 +494,24 @@ public struct MessageEvent: Hashable, Sendable, Codable {
         case originServerTs = "origin_server_ts"
         case content
         case unsigned
+        case sticky
+    }
+
+    /// Milliseconds until this event stops being sticky, from
+    /// `unsigned.sticky_duration_remaining_ms` (MSC4354). Authoritative
+    /// for clients; the server omits it once the event has expired.
+    /// Nil when absent or not a positive JSON integer.
+    public var stickyDurationRemainingMs: Int? {
+        guard case .int(let remaining) = unsigned?["sticky_duration_remaining_ms"],
+            remaining > 0
+        else { return nil }
+        return remaining
+    }
+
+    /// The `content.sticky_key` that places a sticky event in an
+    /// ephemeral map (MSC4354 addendum). Read from decrypted content.
+    public var stickyKey: String? {
+        content["sticky_key"]?.stringValue
     }
 
     /// The event timestamp as a `Date`.

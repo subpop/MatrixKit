@@ -717,6 +717,10 @@ private func dispatchRooms(_ request: HarnessRequest, world: HarnessWorld) async
                 eventType: parts[2].removingPercentEncoding ?? parts[2],
                 txnId: parts[3].removingPercentEncoding ?? parts[3],
                 request: request)
+        case "delayed_event" where parts.count == 4:
+            return await world.scheduleStableDelayed(
+                bearer: bearer, roomId: id,
+                type: parts[2].removingPercentEncoding ?? parts[2], request: request)
         case "redact" where parts.count == 4:
             return await world.redactEvent(
                 roomId: id, eventId: parts[2].removingPercentEncoding ?? parts[2])
@@ -846,6 +850,16 @@ private func dispatchRooms(_ request: HarnessRequest, world: HarnessWorld) async
             remainder(after: "\(base)/devices/")!, request: request)
     case "POST" where path.hasPrefix("\(base)/user/") && path.hasSuffix("/openid/request_token"):
         return await world.openIDToken()
+    case "POST" where remainder(after: "/_matrix/client/v1/delayed_events/") != nil:
+        let parts = remainder(after: "/_matrix/client/v1/delayed_events/")!
+            .split(separator: "/", omittingEmptySubsequences: false).map(String.init)
+        guard parts.count == 2 else { return nil }
+        return await world.manageStableDelayed(
+            bearer: bearer, id: parts[0].removingPercentEncoding ?? parts[0], action: parts[1])
+    case "GET" where remainder(after: "/_matrix/client/v1/delayed_events/") != nil:
+        let id = remainder(after: "/_matrix/client/v1/delayed_events/")!
+        guard !id.contains("/") else { return nil }
+        return await world.getStableDelayed(bearer: bearer, id: id.removingPercentEncoding ?? id)
     case "POST" where remainder(after: "/_matrix/client/unstable/org.matrix.msc4140/delayed_events/") != nil:
         return await world.cancelDelayed(
             id: remainder(after: "/_matrix/client/unstable/org.matrix.msc4140/delayed_events/")!)

@@ -56,6 +56,8 @@ public final class MatrixClient {
     public let accountData: AccountDataClient
     /// Sending, redacting, reacting, and paginating messages.
     public let messages: MessageClient
+    /// Scheduling and managing delayed events (MSC4140).
+    public let delayedEvents: DelayedEventsClient
     /// Full-text message search.
     public let search: SearchClient
     /// MXC upload/download and authenticated `mxc://` URLs.
@@ -164,6 +166,7 @@ public final class MatrixClient {
         self.spaces = SpacesClient(transport: transport, session: session)
         self.accountData = AccountDataClient(transport: transport, session: session)
         self.messages = MessageClient(transport: transport, session: session)
+        self.delayedEvents = DelayedEventsClient(transport: transport, session: session)
         self.search = SearchClient(transport: transport, session: session)
         self.media = MediaClient(transport: transport, session: session)
         self.profile = ProfileClient(transport: transport, session: session)
@@ -205,6 +208,18 @@ public final class MatrixClient {
     public var canUseSlidingSync: Bool {
         guard let serverVersions else { return true }
         return serverVersions.hasUnstableFeature(UnstableFeature.simplifiedSlidingSync)
+    }
+
+    /// Refetch `GET /versions` and adopt the result, so features a server
+    /// enables while the app runs (new `unstable_features`, a new spec
+    /// version) are seen without restoring the session. Keeps the previous
+    /// value when the fetch fails. Returns the current value.
+    @discardableResult
+    public func refreshServerVersions() async -> ServerVersions? {
+        if let fresh = await Self.fetchServerVersions(transport: transport, session: session) {
+            serverVersions = fresh
+        }
+        return serverVersions
     }
 
     /// Fetch `GET /versions` best-effort (nil on any failure). Callers use
@@ -1426,11 +1441,13 @@ public final class MatrixClient {
     /// staged local-echo transaction ID so sync confirms the echo.
     /// `eventType` is the inner event type recipients decrypt: a message
     /// unless the content is another kind of event, such as a poll.
+    /// A `stickyDurationMs` makes the event sticky (MSC4354).
     @discardableResult
     public func sendEncryptedContent(
         _ roomId: RoomId, _ content: any Encodable & Sendable,
         eventType: String = EventType.roomMessage.rawValue,
-        transactionId: TransactionId = .random()
+        transactionId: TransactionId = .random(),
+        stickyDurationMs: Int? = nil
     ) async throws -> EventId {
         let members = try await rooms.joinedMembers(roomId)
         let ownDevice = deviceId
@@ -1439,6 +1456,51 @@ public final class MatrixClient {
             excludingDevice: ownDevice)
         return try await roomCrypto.sendEncryptedContent(
             roomId, content, eventType: eventType, deviceId: ownDevice,
+            transactionId: transactionId, stickyDurationMs: stickyDurationMs)
+    }
+
+    /// The published device that encrypted a decrypted room event in
+    /// `roomId`, with its cross-signing status (MSC4153). Uses the
+    /// session's current validated origin, falling back to the event's
+    /// `encryptionInfo`. Nil for plaintext events, sessions of unknown
+    /// origin, or when the sender publishes no matching self-signed
+    /// device; such events are unauthenticated. Queries the sender's keys.
+    public func senderDevice(
+        of event: MessageEvent, in roomId: RoomId
+    ) async throws -> SenderDevice? {
+        guard let info = event.encryptionInfo else { return nil }
+        let origin = await roomCrypto.sessionOrigin(
+            roomId: event.roomId ?? roomId, sessionId: info.sessionId)
+        guard let curve25519 = origin?.senderKey ?? info.senderCurve25519 else {
+            return nil
+        }
+        return try await olm.senderDevice(
+            of: event.sender, curve25519: curve25519,
+            ed25519: origin?.claimedEd25519 ?? info.senderEd25519)
+    }
+
+    /// Schedule encrypted content as a delayed event (MSC4140): share the
+    /// room's Megolm session as `sendEncryptedContent` does, encrypt now,
+    /// and have the server send the `m.room.encrypted` envelope after
+    /// `delayMs`. `eventType` is the inner type recipients decrypt.
+    /// Returns the `delay_id`.
+    @discardableResult
+    public func scheduleEncryptedDelayedEvent(
+        _ roomId: RoomId, _ content: any Encodable & Sendable,
+        eventType: String, delayMs: Int,
+        stickyDurationMs: Int? = nil,
+        transactionId: TransactionId = .random()
+    ) async throws -> String {
+        let members = try await rooms.joinedMembers(roomId)
+        let ownDevice = deviceId
+        try await roomCrypto.ensureShared(
+            roomId: roomId, users: Array(members.keys),
+            excludingDevice: ownDevice)
+        let envelope = try await roomCrypto.encryptContent(
+            roomId, content, eventType: eventType, deviceId: ownDevice)
+        return try await delayedEvents.schedule(
+            roomId, eventType: RoomCrypto.roomEncryptedType, content: envelope,
+            delayMs: delayMs, stickyDurationMs: stickyDurationMs,
             transactionId: transactionId)
     }
 

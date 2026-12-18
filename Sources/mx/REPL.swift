@@ -565,7 +565,7 @@ final class REPL {
                 for event in fresh {
                     guard let line = formatEvent(event, localUser: client.userId)
                     else { continue }
-                    let number = (visibleEvents.firstIndex(of: event) ?? 0) + 1
+                    let number = (visibleEvents.firstIndex { $0.eventId == event.eventId } ?? 0) + 1
                     emit("[\(number)] \(line)")
                 }
                 if fresh.isEmpty {
@@ -1490,7 +1490,7 @@ final class REPL {
             seenEventIds.insert(event.eventId)
             visibleEvents.append(event)
         }
-        let number = (visibleEvents.firstIndex(of: event) ?? 0) + 1
+        let number = (visibleEvents.firstIndex { $0.eventId == event.eventId } ?? 0) + 1
         emit("\(prefix)[\(number)] \(line)")
     }
 }

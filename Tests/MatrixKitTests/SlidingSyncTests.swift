@@ -416,6 +416,21 @@ struct SlidingSyncClientTests {
         try? await transport.shutdown()
     }
 
+    @Test("Requests always carry the unstable sticky events extension (MSC4480)")
+    func stickyEventsExtensionDefault() async throws {
+        let (client, transport) = makeClient()
+        let request = await client.makeRequest(timeoutMs: 1000)
+        #expect(request.extensions?.stickyEvents == StickyEventsExtension())
+        let json = try JSONEncoder().encode(request.extensions)
+        let object = try #require(
+            try JSONSerialization.jsonObject(with: json) as? [String: Any])
+        // The CodingKey literal must stay in step with the wire constant.
+        let sticky = try #require(object[StickyEventsExtension.name] as? [String: Any])
+        #expect(sticky["enabled"] as? Bool == true)
+        #expect(sticky["limit"] == nil)
+        try? await transport.shutdown()
+    }
+
     @Test("Global account data lands in the delta")
     func parseGlobalAccountData() throws {
         let json = #"""

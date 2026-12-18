@@ -100,7 +100,7 @@ public struct KeychainSecretStore: SecretItemStore, Sendable {
         if (try? store(legacy, service: service, account: account)) == true {
             SecItemDelete(identity(service: service, account: account) as CFDictionary)
             if read(query(service: service, account: account)) == nil {
-                try? store(legacy, service: service, account: account)
+                _ = try? store(legacy, service: service, account: account)
             }
         }
         return legacy
