@@ -387,6 +387,7 @@ struct SlidingSyncClientTests {
         #expect(main.ranges == [[0, 19]])
         #expect(main.timelineLimit > 0)
         #expect(main.requiredState?.contains(["m.room.name", ""]) == true)
+        #expect(main.requiredState?.contains(["m.room.create", ""]) == true)
         #expect(main.requiredState?.contains(["m.room.image_pack", "*"]) == true)
     }
 

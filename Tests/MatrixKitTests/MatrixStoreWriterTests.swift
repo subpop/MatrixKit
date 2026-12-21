@@ -884,6 +884,22 @@ struct MatrixStoreWriterTests {
                 == ["$p:x"])
     }
 
+    @Test("Initial sliding sync classifies spaces in a fresh store")
+    func slidingSpaceType() async throws {
+        let (writer, container) = try writer()
+        let response = SlidingSyncResponse(pos: "p1", rooms: [
+            "!space:x": SlidingSyncRoom(initial: true, requiredState: [
+                stateEvent(type: "m.room.create", content: ["type": .string("m.space")]),
+            ]),
+            "!room:x": SlidingSyncRoom(initial: true, requiredState: [
+                stateEvent(type: "m.room.create", content: [:]),
+            ]),
+        ])
+        try await writer.applySliding(SlidingSyncResponseParser.parse(response))
+        #expect(try self.room(container, "!space:x").isSpace)
+        #expect(!(try self.room(container, "!room:x").isSpace))
+    }
+
     @Test("Favourite flag follows room tags", arguments: [true, false])
     func favourite(favourite: Bool) async throws {
         let (writer, container) = try writer()

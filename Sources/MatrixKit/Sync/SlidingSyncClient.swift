@@ -20,7 +20,7 @@ public actor SlidingSyncClient {
     public static let defaultEndpointPath =
         "/_matrix/client/unstable/org.matrix.simplified_msc3575/sync"
 
-    /// Default sliding window: first 20 rooms with name/avatar/topic/
+    /// Default sliding window: first 20 rooms with create/name/avatar/topic/
     /// encryption/space-graph/image-pack state and 10 timeline events each.
     /// Nonisolated so any context can pass it to `start`.
     public static var defaultLists: [String: SlidingSyncList] {
@@ -28,7 +28,8 @@ public actor SlidingSyncClient {
             "main": SlidingSyncList(
                 ranges: [[0, 19]],
                 requiredState: [
-                    ["m.room.name", ""], ["m.room.avatar", ""],
+                    ["m.room.create", ""], ["m.room.name", ""],
+                    ["m.room.avatar", ""],
                     ["m.room.topic", ""], ["m.room.encryption", ""],
                     ["m.space.child", "*"], ["m.space.parent", "*"],
                     [ImagePack.roomEventType, "*"],
