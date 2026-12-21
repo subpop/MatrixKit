@@ -63,6 +63,8 @@ public final class SDRoom {
     public var membership: String
     public var unread: Int
     public var highlight: Int
+    /// Server-reported joined members; nil when no count has been synced.
+    public var joinedMemberCount: Int?
     /// Writer-precomputed badge count (`max(server, client estimate)`).
     public var effectiveUnread: Int
     /// Oldest message-like event newer than the read marker, if any.
@@ -131,6 +133,7 @@ public final class SDRoom {
         avatarURL: String? = nil,
         unread: Int = 0,
         highlight: Int = 0,
+        joinedMemberCount: Int? = nil,
         effectiveUnread: Int = 0,
         firstUnreadEventId: String? = nil,
         prevBatch: String? = nil,
@@ -153,6 +156,7 @@ public final class SDRoom {
         self.avatarURL = avatarURL
         self.unread = unread
         self.highlight = highlight
+        self.joinedMemberCount = joinedMemberCount
         self.effectiveUnread = effectiveUnread
         self.firstUnreadEventId = firstUnreadEventId
         self.prevBatch = prevBatch

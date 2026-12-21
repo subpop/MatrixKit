@@ -354,6 +354,8 @@ public struct SlidingSyncRoom: Hashable, Sendable, Codable {
     public var unreadCount: Int?
     /// Highlighted (mention/keyword) notifications; `nil` when omitted.
     public var highlightCount: Int?
+    /// Total joined members, even when member state is lazily loaded.
+    public var joinedCount: Int?
     /// Hero users for display-name fallback.
     public var heroes: [SlidingSyncHero]
     /// Opaque activity stamp for client-side room ordering (larger =
@@ -374,6 +376,7 @@ public struct SlidingSyncRoom: Hashable, Sendable, Codable {
         prevBatch: String? = nil,
         unreadCount: Int? = nil,
         highlightCount: Int? = nil,
+        joinedCount: Int? = nil,
         heroes: [SlidingSyncHero] = [],
         bumpStamp: Int? = nil
     ) {
@@ -390,6 +393,7 @@ public struct SlidingSyncRoom: Hashable, Sendable, Codable {
         self.prevBatch = prevBatch
         self.unreadCount = unreadCount
         self.highlightCount = highlightCount
+        self.joinedCount = joinedCount
         self.heroes = heroes
         self.bumpStamp = bumpStamp
     }
@@ -411,6 +415,7 @@ public struct SlidingSyncRoom: Hashable, Sendable, Codable {
         let unread = try container.decodeIfPresent(UnreadNotifications.self, forKey: .unreadNotifications)
         self.unreadCount = unread?.notificationCount
         self.highlightCount = unread?.highlightCount
+        self.joinedCount = try container.decodeIfPresent(Int.self, forKey: .joinedCount)
         self.heroes = try container.decodeIfPresent([SlidingSyncHero].self, forKey: .heroes) ?? []
         self.bumpStamp = try container.decodeIfPresent(Int.self, forKey: .bumpStamp)
     }
@@ -431,6 +436,7 @@ public struct SlidingSyncRoom: Hashable, Sendable, Codable {
         try container.encode(
             UnreadNotifications(notificationCount: unreadCount, highlightCount: highlightCount),
             forKey: .unreadNotifications)
+        try container.encodeIfPresent(joinedCount, forKey: .joinedCount)
         try container.encode(heroes, forKey: .heroes)
         try container.encodeIfPresent(bumpStamp, forKey: .bumpStamp)
     }
@@ -449,6 +455,7 @@ public struct SlidingSyncRoom: Hashable, Sendable, Codable {
         case numLive = "num_live"
         case prevBatch = "prev_batch"
         case unreadNotifications = "unread_notifications"
+        case joinedCount = "joined_count"
         case heroes
         case bumpStamp = "bump_stamp"
     }
@@ -498,6 +505,7 @@ public enum SlidingSyncResponseParser {
                 state: room.requiredState,
                 unreadCount: room.unreadCount,
                 highlightCount: room.highlightCount,
+                joinedMemberCount: room.joinedCount,
                 heroes: room.heroes.map { $0.userId },
                 accountData: roomAccountData[roomId] ?? []
             )

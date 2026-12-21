@@ -104,6 +104,7 @@ struct SyncResponseParserTests {
         DeltaCase(id: "unreads and heroes", check: {
             let joined = $0.joined[RoomId(unchecked: "!room1:example.com")]
             return joined?.unreadCount == 3 && joined?.highlightCount == 1
+                && joined?.joinedMemberCount == 2
                 && joined?.heroes == [UserId(unchecked: "@bob:example.com")]
         }),
         DeltaCase(id: "invite inviter", check: {

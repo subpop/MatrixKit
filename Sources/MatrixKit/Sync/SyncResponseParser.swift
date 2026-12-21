@@ -21,6 +21,7 @@ public enum SyncResponseParser {
                 ephemeral: sync.ephemeral?.events ?? [],
                 unreadCount: sync.unreadNotifications?.notificationCount,
                 highlightCount: sync.unreadNotifications?.highlightCount,
+                joinedMemberCount: sync.summary?.joinedMemberCount,
                 heroes: sync.summary?.heroes ?? [],
                 accountData: sync.accountData?.events ?? []
             )

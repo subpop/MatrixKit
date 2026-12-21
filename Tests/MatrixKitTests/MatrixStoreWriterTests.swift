@@ -142,6 +142,26 @@ struct MatrixStoreWriterTests {
 
     // MARK: - Tests
 
+    @Test("Sliding sync stores joined count and lazy member profiles")
+    func slidingRoomSummary() async throws {
+        let (writer, container) = try writer()
+        let roomId = RoomId(unchecked: "!room:x")
+        try await writer.applySliding(SyncDelta(
+            nextBatch: BatchToken("p1"), joined: [roomId: JoinedRoomDelta(
+                state: [memberStateEvent(
+                    "@alice:x", membership: "join", displayname: "Alice")],
+                unreadCount: 7, highlightCount: 0, joinedMemberCount: 24)]))
+        try await writer.applySliding(SyncDelta(
+            nextBatch: BatchToken("p2"), joined: [roomId: JoinedRoomDelta()]))
+
+        let stored = try room(container, roomId.value)
+        #expect(stored.joinedMemberCount == 24)
+        #expect(stored.highlight == 0)
+        let members = try ModelContext(container).fetch(
+            SDRoomMember.membersDescriptor(roomId: roomId.value))
+        #expect(members.first?.displayname == "Alice")
+    }
+
     @Test("State events fold onto room and member rows", arguments: stateFoldCases)
     func stateFolding(_ row: StateFoldCase) async throws {
         let (writer, container) = try writer()

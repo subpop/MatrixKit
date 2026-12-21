@@ -56,6 +56,7 @@ private let sampleSlidingSyncJSON = """
           ],
           "prev_batch": "p1",
           "limited": true,
+          "joined_count": 12,
           "unread_notifications": {"notification_count": 3, "highlight_count": 1},
           "heroes": [{"user_id": "@alice:example.com"}],
           "bump_stamp": 42
@@ -115,6 +116,7 @@ struct SlidingSyncModelsTests {
         RoomCase(roomId: "!room1:example.com", check: { $0.prevBatch == "p1" }),
         RoomCase(roomId: "!room1:example.com", check: { $0.unreadCount == 3 }),
         RoomCase(roomId: "!room1:example.com", check: { $0.highlightCount == 1 }),
+        RoomCase(roomId: "!room1:example.com", check: { $0.joinedCount == 12 }),
         RoomCase(roomId: "!room1:example.com", check: { $0.heroes.map(\.userId) == [UserId(unchecked: "@alice:example.com")] }),
         RoomCase(roomId: "!room1:example.com", check: { $0.bumpStamp == 42 }),
         RoomCase(roomId: "!room2:example.com", check: { !$0.initial }),
@@ -215,6 +217,7 @@ struct SlidingSyncResponseParserTests {
         #expect(joined.state.count == 2)
         #expect(joined.unreadCount == 3)
         #expect(joined.highlightCount == 1)
+        #expect(joined.joinedMemberCount == 12)
     }
 
     @Test("Rooms without unread counts leave them nil")
@@ -226,6 +229,7 @@ struct SlidingSyncResponseParserTests {
             SlidingSyncResponseParser.parse(response).joined[RoomId(unchecked: "!r:x")])
         #expect(joined.unreadCount == nil)
         #expect(joined.highlightCount == nil)
+        #expect(joined.joinedMemberCount == nil)
     }
 
     @Test("Incremental rooms append without state")
@@ -388,6 +392,8 @@ struct SlidingSyncClientTests {
         #expect(main.timelineLimit > 0)
         #expect(main.requiredState?.contains(["m.room.name", ""]) == true)
         #expect(main.requiredState?.contains(["m.room.create", ""]) == true)
+        #expect(main.requiredState?.contains(["m.room.member", "$LAZY"]) == true)
+        #expect(main.requiredState?.contains(["m.room.member", "$ME"]) == true)
         #expect(main.requiredState?.contains(["m.room.image_pack", "*"]) == true)
     }
 

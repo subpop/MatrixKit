@@ -167,6 +167,7 @@ public actor MatrixStoreWriter {
             if !joined.timeline.isEmpty || !joined.state.isEmpty
                 || !joined.accountData.isEmpty || !joined.heroes.isEmpty
                 || joined.unreadCount != nil || joined.highlightCount != nil
+                || joined.joinedMemberCount != nil
                 || hasReceipt
             {
                 roomIds.insert(roomId)
@@ -297,6 +298,9 @@ public actor MatrixStoreWriter {
         }
         if let highlight = delta.highlightCount, room.highlight != highlight {
             room.highlight = highlight
+        }
+        if let joinedCount = delta.joinedMemberCount {
+            room.joinedMemberCount = joinedCount
         }
         let unreadStateChanged = room.unread != previousUnread
             || room.readMarkerTs != previousReadMarkerTs

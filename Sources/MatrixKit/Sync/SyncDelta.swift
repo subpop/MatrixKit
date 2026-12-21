@@ -75,6 +75,8 @@ public struct JoinedRoomDelta: Hashable, Sendable {
     /// Highlighted (mention/keyword) notification count. `nil` when the
     /// server omitted the count, so the stored value is left as is.
     public var highlightCount: Int?
+    /// Server-reported joined member count, independent of loaded member state.
+    public var joinedMemberCount: Int?
     /// Candidate room heroes for display-name fallback.
     public var heroes: [UserId]
     /// Room-scoped account data (tags, …).
@@ -88,6 +90,7 @@ public struct JoinedRoomDelta: Hashable, Sendable {
         ephemeral: [BasicEvent] = [],
         unreadCount: Int? = nil,
         highlightCount: Int? = nil,
+        joinedMemberCount: Int? = nil,
         heroes: [UserId] = [],
         accountData: [BasicEvent] = []
     ) {
@@ -98,6 +101,7 @@ public struct JoinedRoomDelta: Hashable, Sendable {
         self.ephemeral = ephemeral
         self.unreadCount = unreadCount
         self.highlightCount = highlightCount
+        self.joinedMemberCount = joinedMemberCount
         self.heroes = heroes
         self.accountData = accountData
     }
