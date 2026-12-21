@@ -924,18 +924,16 @@ public actor MatrixStoreWriter {
         }
     }
 
-    /// Push `m.direct` membership into each room's direct flag.
+    /// Push rooms listed for any peer in `m.direct` into each room's direct flag.
     private func pushDirectFlags() throws {
         let key = "m.direct"
         guard let direct = try modelContext.fetch(
             FetchDescriptor<SDAccountData>(
                 predicate: #Predicate { $0.type == key })).first,
-            let userId = localUser,
             let content = try? decoder.decode(
-                [String: AnyCodable].self, from: direct.content),
-            let rooms = content[userId]?.arrayValue
+                [String: AnyCodable].self, from: direct.content)
         else { return }
-        let ids = Set(rooms.compactMap { $0.stringValue })
+        let ids = Set(content.values.flatMap { $0.arrayValue?.compactMap(\.stringValue) ?? [] })
         for room in try modelContext.fetch(FetchDescriptor<SDRoom>()) {
             room.isDirect = ids.contains(room.roomId)
         }

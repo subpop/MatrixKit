@@ -190,35 +190,35 @@ public actor AccountDataClient {
         return ["ignored_users": .object(dict)]
     }
 
-    /// Record or unrecord a room as a direct chat for a user in
-    /// `m.direct` (read-modify-write, preserving other entries).
+    /// Record or unrecord a room as a direct chat with the given peer in
+    /// the signed-in user's `m.direct` (read-modify-write, preserving other entries).
     public func setDirectRoom(
-        _ roomId: RoomId, for userId: UserId, isDirect: Bool
+        _ roomId: RoomId, for peerId: UserId, isDirect: Bool
     ) async throws(MatrixError) {
         try await put(
             Self.directType,
             content: Self.directRoomsContent(
                 in: try await get(Self.directType),
-                userId: userId, roomId: roomId, isDirect: isDirect))
+                peerId: peerId, roomId: roomId, isDirect: isDirect))
     }
 
     /// `m.direct` content for a read-modify-write (pure).
     nonisolated static func directRoomsContent(
-        in content: [String: AnyCodable]?, userId: UserId, roomId: RoomId, isDirect: Bool
+        in content: [String: AnyCodable]?, peerId: UserId, roomId: RoomId, isDirect: Bool
     ) -> [String: AnyCodable] {
         var map = content ?? [:]
-        var rooms = map[userId.value]?.arrayValue?.compactMap(\.stringValue) ?? []
+        var rooms = map[peerId.value]?.arrayValue?.compactMap(\.stringValue) ?? []
         if isDirect {
             if !rooms.contains(roomId.value) {
                 rooms.append(roomId.value)
             }
-            map[userId.value] = .array(rooms.map(AnyCodable.string))
+            map[peerId.value] = .array(rooms.map(AnyCodable.string))
         } else {
             rooms.removeAll { $0 == roomId.value }
             if rooms.isEmpty {
-                map.removeValue(forKey: userId.value)
+                map.removeValue(forKey: peerId.value)
             } else {
-                map[userId.value] = .array(rooms.map(AnyCodable.string))
+                map[peerId.value] = .array(rooms.map(AnyCodable.string))
             }
         }
         return map

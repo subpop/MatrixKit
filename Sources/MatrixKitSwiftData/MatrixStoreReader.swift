@@ -511,6 +511,20 @@ public struct MatrixStoreReader: Sendable {
         return try JSONDecoder().decode([String: AnyCodable].self, from: data)
     }
 
+    /// Peers named in the signed-in user's `m.direct`, indexed by room ID.
+    public func directPeersByRoom() throws -> [RoomId: [UserId]] {
+        guard let content = try accountData("m.direct") else { return [:] }
+        var peers: [RoomId: [UserId]] = [:]
+        for (userId, rooms) in content {
+            guard let peer = try? UserId(userId) else { continue }
+            for roomId in rooms.arrayValue?.compactMap(\.stringValue) ?? [] {
+                guard let room = try? RoomId(roomId) else { continue }
+                peers[room, default: []].append(peer)
+            }
+        }
+        return peers.mapValues { $0.sorted { $0.value < $1.value } }
+    }
+
     /// Maximum canonical-space ancestors followed when collecting packs.
     private static let maxImagePackSpaceDepth = 5
 

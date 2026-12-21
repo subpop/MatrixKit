@@ -600,9 +600,27 @@ struct MatrixStoreWriterTests {
             accountData: [
                 BasicEvent(
                     type: "m.direct",
-                    content: ["@me:x": .array([.string("!room:x")])])
+                    content: [
+                        "@other:x": .array([.string("!else:x")]),
+                        "@peer:x": .array([.string("!room:x")]),
+                    ])
             ]))
         #expect(try self.room(container, "!room:x").isDirect)
+        let reader = MatrixStoreReader(modelContainer: container)
+        #expect(try reader.directPeersByRoom()[RoomId(unchecked: "!room:x")]
+            == [UserId(unchecked: "@peer:x")])
+        try await writer.apply(SyncDelta(
+            nextBatch: BatchToken("s3"),
+            accountData: [BasicEvent(type: "m.direct", content: [
+                "@other:x": .array([.string("!room:x")]),
+            ])]))
+        #expect(try self.room(container, "!room:x").isDirect)
+        #expect(try reader.directPeersByRoom()[RoomId(unchecked: "!room:x")]
+            == [UserId(unchecked: "@other:x")])
+        try await writer.apply(SyncDelta(
+            nextBatch: BatchToken("s4"),
+            accountData: [BasicEvent(type: "m.direct", content: [:])]))
+        #expect(!(try self.room(container, "!room:x").isDirect))
     }
 
     @Test("Sync and sliding cursors never thrash")
@@ -1047,7 +1065,7 @@ struct MatrixStoreWriterTests {
         try await writer.apply(SyncDelta(
             nextBatch: BatchToken("s2"),
             accountData: [BasicEvent(type: "m.direct", content: [
-                "@alice:x": .array([.string("!pair:x")]),
+                "@bob:x": .array([.string("!pair:x")]),
             ])]))
         #expect(try self.room(container, "!pair:x").isDirect)
     }

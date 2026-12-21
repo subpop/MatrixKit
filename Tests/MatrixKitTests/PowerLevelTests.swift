@@ -257,21 +257,23 @@ struct IgnoreListTests {
             "@alice:x": .array([.string("!one:x")]),
         ]
         let added = AccountDataClient.directRoomsContent(
-            in: content, userId: UserId(unchecked: "@alice:x"),
+            in: content, peerId: UserId(unchecked: "@bob:x"),
             roomId: RoomId(unchecked: "!two:x"), isDirect: true)
-        #expect(added["@alice:x"]?.arrayValue?.compactMap(\.stringValue) == ["!one:x", "!two:x"])
+        #expect(added["@alice:x"]?.arrayValue?.compactMap(\.stringValue) == ["!one:x"])
+        #expect(added["@bob:x"]?.arrayValue?.compactMap(\.stringValue) == ["!two:x"])
         let idempotent = AccountDataClient.directRoomsContent(
-            in: added, userId: UserId(unchecked: "@alice:x"),
+            in: added, peerId: UserId(unchecked: "@bob:x"),
             roomId: RoomId(unchecked: "!two:x"), isDirect: true)
-        #expect(idempotent["@alice:x"]?.arrayValue?.compactMap(\.stringValue) == ["!one:x", "!two:x"])
+        #expect(idempotent["@bob:x"]?.arrayValue?.compactMap(\.stringValue) == ["!two:x"])
         let removed = AccountDataClient.directRoomsContent(
-            in: added, userId: UserId(unchecked: "@alice:x"),
+            in: added, peerId: UserId(unchecked: "@alice:x"),
             roomId: RoomId(unchecked: "!one:x"), isDirect: false)
-        #expect(removed["@alice:x"]?.arrayValue?.compactMap(\.stringValue) == ["!two:x"])
+        #expect(removed["@alice:x"] == nil)
+        #expect(removed["@bob:x"]?.arrayValue?.compactMap(\.stringValue) == ["!two:x"])
         let emptied = AccountDataClient.directRoomsContent(
-            in: removed, userId: UserId(unchecked: "@alice:x"),
+            in: removed, peerId: UserId(unchecked: "@bob:x"),
             roomId: RoomId(unchecked: "!two:x"), isDirect: false)
-        #expect(emptied["@alice:x"] == nil)
+        #expect(emptied["@bob:x"] == nil)
     }
 
     @Test("Member content decodes invite is_direct flag", arguments: [
