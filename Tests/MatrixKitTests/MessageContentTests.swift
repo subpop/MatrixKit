@@ -17,6 +17,23 @@ struct MessageContentTests {
         #expect(html.formattedBody == "<b>hi</b>")
     }
 
+    @Test("Plain and HTML edits retain their replacement format")
+    func preparedEdits() throws {
+        let eventId = EventId(unchecked: "$original:example.org")
+        for content in [
+            MessageContent.text("**literal**"),
+            MessageContent.html("bold", formattedBody: "<strong>bold</strong>"),
+        ] {
+            let edit = EditContent(
+                body: " * \(content.body)", newContent: content,
+                relatesTo: .edit(of: eventId))
+            let data = try JSONEncoder().encode(edit)
+            let decoded = try JSONDecoder().decode(EditContent.self, from: data)
+            #expect(decoded.newContent == content)
+            #expect(decoded.body == " * \(content.body)")
+        }
+    }
+
     struct RelationCase: Sendable {
         var id: String
         var content: any Encodable & Sendable

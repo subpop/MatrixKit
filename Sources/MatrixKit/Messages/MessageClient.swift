@@ -118,12 +118,22 @@ public actor MessageClient {
         _ roomId: RoomId, eventId: EventId, newBody: String,
         mentions: Mentions? = nil, relatesTo: RelatesTo? = nil
     ) async throws(MatrixError) -> EventId {
+        try await edit(
+            roomId, eventId: eventId,
+            content: .markdown(newBody, relatesTo: relatesTo, mentions: mentions))
+    }
+
+    /// Edit a message with prepared plain-text or formatted replacement content.
+    @discardableResult
+    public func edit(
+        _ roomId: RoomId, eventId: EventId, content: MessageContent
+    ) async throws(MatrixError) -> EventId {
         guard eventId.value.hasPrefix("$") else {
             throw .invalidIdentifier("Not a server event ID: \(eventId.value)")
         }
-        let content = EditContent.markdown(
-            editing: eventId, newBody, relatesTo: relatesTo, mentions: mentions)
-        return try await sendEvent(roomId, content: content)
+        return try await sendEvent(roomId, content: EditContent(
+            msgtype: content.msgtype, body: " * \(content.body)", newContent: content,
+            relatesTo: .edit(of: eventId)))
     }
 
     /// Redact an event (`PUT /rooms/{roomId}/redact/{eventId}/{txnId}`).

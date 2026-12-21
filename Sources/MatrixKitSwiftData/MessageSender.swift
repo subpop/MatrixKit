@@ -99,9 +99,21 @@ public actor MessageSender {
         transactionId: TransactionId = .random(),
         onEchoStaged: (@Sendable () -> Void)? = nil
     ) async -> EventId? {
+        await sendText(
+            roomId,
+            content: .markdown(
+                body, relatesTo: relatesTo, mentions: mentions, msgtype: msgtype),
+            transactionId: transactionId, onEchoStaged: onEchoStaged)
+    }
+
+    /// Send prepared text content with the same local echo and encryption path as Markdown.
+    @discardableResult
+    public func sendText(
+        _ roomId: RoomId, content: MessageContent,
+        transactionId: TransactionId = .random(),
+        onEchoStaged: (@Sendable () -> Void)? = nil
+    ) async -> EventId? {
         guard let localUser else { return nil }
-        let content = MessageContent.markdown(
-            body, relatesTo: relatesTo, mentions: mentions, msgtype: msgtype)
         let echo = stagedEcho(
             roomId: roomId, sender: localUser,
             type: EventType.roomMessage.rawValue, content: content,
@@ -185,6 +197,18 @@ public actor MessageSender {
         mentions: Mentions? = nil,
         onEchoStaged: (@Sendable () -> Void)? = nil
     ) async throws(MatrixError) -> EventId {
+        try await edit(
+            roomId, eventId: eventId,
+            content: .markdown(newBody, mentions: mentions),
+            onEchoStaged: onEchoStaged)
+    }
+
+    /// Edit with prepared content, retaining the original reply/thread relation.
+    @discardableResult
+    public func edit(
+        _ roomId: RoomId, eventId: EventId, content: MessageContent,
+        onEchoStaged: (@Sendable () -> Void)? = nil
+    ) async throws(MatrixError) -> EventId {
         if eventId.value.hasPrefix("local:") {
             guard let localUser else { throw .notAuthenticated }
             guard let original = try? reader.event(eventId),
@@ -197,8 +221,8 @@ public actor MessageSender {
             }
 
             let transactionId = TransactionId.random()
-            let content = MessageContent.markdown(
-                newBody, relatesTo: oldContent.relatesTo, mentions: mentions)
+            var content = content
+            content.relatesTo = oldContent.relatesTo
             let echo = stagedEcho(
                 roomId: roomId, sender: localUser,
                 type: EventType.roomMessage.rawValue, content: content,
@@ -238,17 +262,18 @@ public actor MessageSender {
         } catch {
             throw .storeError(error.localizedDescription)
         }
+        var content = content
+        content.relatesTo = relatesTo
         if isEncrypted(roomId) {
             try await ensureShared(roomId)
             return try await roomCrypto.sendEncryptedContent(
                 roomId,
-                EditContent.markdown(
-                    editing: eventId, newBody, relatesTo: relatesTo, mentions: mentions),
+                EditContent(
+                    msgtype: content.msgtype, body: " * \(content.body)", newContent: content,
+                    relatesTo: .edit(of: eventId)),
                 deviceId: ownDeviceId)
         }
-        return try await messages.edit(
-            roomId, eventId: eventId, newBody: newBody,
-            mentions: mentions, relatesTo: relatesTo)
+        return try await messages.edit(roomId, eventId: eventId, content: content)
     }
 
     // MARK: - Attachments
@@ -460,6 +485,8 @@ public actor MessageSender {
         _ roomId: RoomId,
         items: [GalleryUpload],
         caption: String,
+        formattedCaption: String? = nil,
+        mentions: Mentions? = nil,
         inReplyTo: EventId? = nil,
         onEchoStaged: (@Sendable () -> Void)? = nil,
         onProgress: (@Sendable (Double) -> Void)? = nil,
@@ -472,6 +499,10 @@ public actor MessageSender {
             type: EventType.roomMessage.rawValue,
             content: MessageContent(
                 msgtype: .gallery, body: caption,
+                formattedBody: formattedCaption,
+                format: formattedCaption == nil ? nil : "org.matrix.custom.html",
+                relatesTo: inReplyTo.map(RelatesTo.reply(to:)),
+                mentions: mentions,
                 itemtypes: items.map(\.echoItem)),
             transactionId: transactionId)
         try? await writer.stageEcho(echo, roomId: roomId, transactionId: transactionId)
@@ -515,7 +546,10 @@ public actor MessageSender {
             }
             let content = MessageContent(
                 msgtype: .gallery, body: caption,
+                formattedBody: formattedCaption,
+                format: formattedCaption == nil ? nil : "org.matrix.custom.html",
                 relatesTo: inReplyTo.map(RelatesTo.reply(to:)),
+                mentions: mentions,
                 itemtypes: uploadedItems)
             if encrypted {
                 try await ensureShared(roomId)

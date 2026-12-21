@@ -79,6 +79,24 @@ struct MessageSenderTests {
         }
     }
 
+    @Test("Prepared text preserves plain and rich payloads")
+    func sendPreparedText() async throws {
+        try await withHarness { harness in
+            let (sender, _, _, _) = try await sender(harness)
+            let room = RoomId(unchecked: "!room:test")
+            let plain = MessageContent.text("-- **literal**")
+            let rich = MessageContent.html("bold", formattedBody: "<strong>bold</strong>")
+            _ = await sender.sendText(room, content: plain)
+            _ = await sender.sendText(room, content: rich)
+            let puts = await sends(harness, containing: "/send/m.room.message/")
+            #expect(puts.count == 2)
+            let sentPlain = try JSONDecoder().decode(MessageContent.self, from: #require(puts.first?.body))
+            let sentRich = try JSONDecoder().decode(MessageContent.self, from: #require(puts.last?.body))
+            #expect(sentPlain == plain)
+            #expect(sentRich == rich)
+        }
+    }
+
     @Test("Sticker send stages an echo and PUTs an m.sticker event")
     func sendSticker() async throws {
         try await withHarness { harness in
@@ -343,6 +361,21 @@ struct MessageSenderTests {
         }
     }
 
+    @Test("Prepared plain edit does not acquire HTML")
+    func editPreparedPlainText() async throws {
+        try await withHarness { harness in
+            let (sender, _, _, _) = try await sender(harness)
+            let room = RoomId(unchecked: "!room:test")
+            let (messages, _, _) = await harness.messageClient()
+            let target = try await messages.sendText(room, "original")
+            _ = try await sender.edit(room, eventId: target, content: .text("-- **literal**"))
+            let request = try #require(await sends(harness, containing: "/send/m.room.message/").last)
+            let edit = try JSONDecoder().decode(EditContent.self, from: request.body)
+            #expect(edit.newContent.body == "-- **literal**")
+            #expect(edit.newContent.formattedBody == nil)
+        }
+    }
+
     @Test("Toggle adds a reaction")
     func toggleReaction() async throws {
         try await withHarness { harness in
@@ -577,13 +610,17 @@ struct MessageSenderTests {
                     .init(data: Data("a".utf8), filename: "a.png", mimeType: "image/png"),
                     .init(data: Data("b".utf8), filename: "b.txt", mimeType: "text/plain"),
                 ],
-                caption: "2 attachments"))
+                caption: "bold", formattedCaption: "<strong>bold</strong>"))
             #expect(echo.value.hasPrefix("local:"))
             let uploads = await harness.requests.filter {
                 $0.method == "POST" && $0.path.contains("/upload")
             }
             #expect(uploads.count == 2)
             #expect(await sends(harness, containing: "/send/m.room.message/").count == 1)
+            let request = try #require(await sends(harness, containing: "/send/m.room.message/").first)
+            let content = try JSONDecoder().decode(MessageContent.self, from: request.body)
+            #expect(content.body == "bold")
+            #expect(content.formattedBody == "<strong>bold</strong>")
         }
     }
 
