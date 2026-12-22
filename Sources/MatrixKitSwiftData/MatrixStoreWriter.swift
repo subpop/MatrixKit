@@ -32,6 +32,7 @@ public actor MatrixStoreWriter {
     }
 
     private var localUser: String?
+    private var notificationKeywords: [String] = []
     private var pendingEchoes: [String: String] = [:]
     private var echoTransactions: [String: String] = [:]
     private var suppressedTransactions: Set<String> = []
@@ -68,7 +69,29 @@ public actor MatrixStoreWriter {
         localUser = userId.value
         let meta = try fetchMeta()
         meta.localUser = userId.value
+        for room in try modelContext.fetch(FetchDescriptor<SDRoom>()) {
+            if room.readMarkerTs == nil && room.fullyRead == nil
+                && room.localUnreadBaselineTs == nil {
+                let id = room.roomId
+                var latest = FetchDescriptor<SDRoomEvent>(
+                    predicate: #Predicate { $0.roomId == id },
+                    sortBy: [SortDescriptor(\.ts, order: .reverse)])
+                latest.fetchLimit = 1
+                room.localUnreadBaselineTs = try modelContext.fetch(latest).first?.ts
+            }
+            try recomputeUnread(room: room)
+        }
         try modelContext.save()
+    }
+
+    /// Re-evaluate stored unread highlights when push keywords change.
+    public func setNotificationKeywords(_ keywords: [String]) throws {
+        guard notificationKeywords != keywords else { return }
+        notificationKeywords = keywords
+        let rooms = try modelContext.fetch(FetchDescriptor<SDRoom>())
+        for room in rooms { try recomputeUnread(room: room) }
+        try modelContext.save()
+        publish(MatrixStoreChangeSet(roomIds: Set(rooms.map { RoomId(unchecked: $0.roomId) })))
     }
 
     /// Persisted v2 cursor for the engines' `since`. See `SyncDeltaSink`.
@@ -90,7 +113,7 @@ public actor MatrixStoreWriter {
         let meta = try fetchMeta()
         meta.syncToken = delta.nextBatch.value
         for (roomId, roomDelta) in delta.joined {
-            if try applyJoined(roomDelta, roomId: roomId.value) {
+            if try applyJoined(roomDelta, roomId: roomId.value, liveEventIds: delta.liveEventIds?[roomId]) {
                 changes.roomIds.insert(roomId)
             }
         }
@@ -123,7 +146,7 @@ public actor MatrixStoreWriter {
         let meta = try fetchMeta()
         meta.slidingPos = delta.nextBatch.value
         for (roomId, roomDelta) in delta.joined {
-            if try applyJoined(roomDelta, roomId: roomId.value) {
+            if try applyJoined(roomDelta, roomId: roomId.value, liveEventIds: delta.liveEventIds?[roomId]) {
                 changes.roomIds.insert(roomId)
             }
         }
@@ -166,7 +189,6 @@ public actor MatrixStoreWriter {
             }
             if !joined.timeline.isEmpty || !joined.state.isEmpty
                 || !joined.accountData.isEmpty || !joined.heroes.isEmpty
-                || joined.unreadCount != nil || joined.highlightCount != nil
                 || joined.joinedMemberCount != nil
                 || hasReceipt
             {
@@ -210,10 +232,23 @@ public actor MatrixStoreWriter {
 
     // MARK: - Joined / invite / leave / knock
 
-    private func applyJoined(_ delta: JoinedRoomDelta, roomId: String) throws -> Bool {
+    private func applyJoined(
+        _ delta: JoinedRoomDelta, roomId: String, liveEventIds: Set<EventId>?
+    ) throws -> Bool {
         let (room, wasCreated) = try fetchRoomWithCreation(roomId)
+        let previousNewestTs: Int?
+        if !wasCreated && room.readMarkerTs == nil && room.fullyRead == nil
+            && room.localUnreadBaselineTs == nil {
+            let id = roomId
+            var descriptor = FetchDescriptor<SDRoomEvent>(
+                predicate: #Predicate { $0.roomId == id },
+                sortBy: [SortDescriptor(\.ts, order: .reverse)])
+            descriptor.fetchLimit = 1
+            previousNewestTs = try modelContext.fetch(descriptor).first?.ts
+        } else {
+            previousNewestTs = nil
+        }
         let previousPrevBatch = room.prevBatch
-        let previousUnread = room.unread
         let previousReadMarkerTs = room.readMarkerTs
         let previousFullyRead = room.fullyRead
         var unreadEventsChanged = false
@@ -258,6 +293,7 @@ public actor MatrixStoreWriter {
             incoming = deduped(incoming)
             unreadEventsChanged = incoming.contains {
                 Self.promotedFlags(for: $0).isMessageLike
+                    || EventType(rawValue: $0.type) == .redaction
             }
             for event in incoming {
                 try insertEvent(event, roomId: roomId, room: room)
@@ -291,19 +327,22 @@ public actor MatrixStoreWriter {
             try applyEphemeral(delta.ephemeral, room: room)
         }
         try applyRoomAccountData(delta.accountData, room: room)
-        // A nil count means the server omitted it (e.g. a receipt-only
-        // update), not that it dropped to zero.
-        if let unread = delta.unreadCount, room.unread != unread {
-            room.unread = unread
-        }
-        if let highlight = delta.highlightCount, room.highlight != highlight {
-            room.highlight = highlight
+        // With no known read boundary, the first window is history rather
+        // than unread activity. Sliding sync identifies any live suffix.
+        if room.readMarkerTs == nil && room.fullyRead == nil
+            && room.localUnreadBaselineTs == nil,
+           !delta.timeline.isEmpty {
+            let historical = delta.timeline.filter {
+                !(liveEventIds?.contains($0.eventId) ?? false)
+            }
+            room.localUnreadBaselineTs = previousNewestTs
+                ?? historical.map(\.originServerTs).max()
+                ?? delta.timeline.map(\.originServerTs).min().map { $0 - 1 }
         }
         if let joinedCount = delta.joinedMemberCount {
             room.joinedMemberCount = joinedCount
         }
-        let unreadStateChanged = room.unread != previousUnread
-            || room.readMarkerTs != previousReadMarkerTs
+        let unreadStateChanged = room.readMarkerTs != previousReadMarkerTs
             || room.fullyRead != previousFullyRead
         if unreadEventsChanged || unreadStateChanged {
             try recomputeUnread(room: room)
@@ -825,7 +864,9 @@ public actor MatrixStoreWriter {
         row.isMessageLike = flags.isMessageLike
         row.relType = flags.relType
         row.threadRootId = flags.threadRootId
+        try recomputeUnread(room: fetchRoom(roomId.value))
         try modelContext.save()
+        publish(MatrixStoreChangeSet(roomIds: [roomId]))
     }
 
     /// All stored events for a room, oldest first, as value types.
@@ -1000,10 +1041,10 @@ public actor MatrixStoreWriter {
         for event: MessageEvent
     ) -> (isState: Bool, isMessageLike: Bool, relType: String?, threadRootId: String?) {
         let isState = event.stateKey != nil
-        let isMessageLike =
+        let isMessageLike = !event.isRedacted && (
             event.type == EventType.roomMessage.rawValue
                 || event.type == EventType.sticker.rawValue
-                || EventType(rawValue: event.type) == .pollStart
+                || EventType(rawValue: event.type) == .pollStart)
         let relation = event.wireRelation
         return (
             isState, isMessageLike,
@@ -1082,6 +1123,7 @@ public actor MatrixStoreWriter {
             row.content = try encoder.encode(prunedContent)
             row.searchableText = Self.searchableText(
                 type: row.type, content: prunedContent)
+            row.isMessageLike = false
         }
     }
 
@@ -1436,10 +1478,8 @@ public actor MatrixStoreWriter {
 
     // MARK: - Unread precompute
 
-    /// Recompute badge-driving counts onto the room row. Mirrors
-    /// `RoomActor.effectiveUnreadCount` / `firstUnreadEventId`: edits and
-    /// own messages never count. Count in the store and fetch only the first
-    /// matching row instead of materializing and sorting the room's history.
+    /// Recompute badge-driving counts from stored unread message rows.
+    /// Edits, redactions, and own messages never count.
     private func recomputeUnread(room: SDRoom) throws {
         let state = storeWriteSignposter.beginInterval(
             "recomputeUnread", id: storeWriteSignposter.makeSignpostID())
@@ -1449,16 +1489,11 @@ public actor MatrixStoreWriter {
                 "recomputeUnread", state, "matching rows \(unreadCount)")
         }
 
-        guard room.readMarkerTs != nil || room.fullyRead != nil else {
-            room.effectiveUnread = room.unread
-            room.firstUnreadEventId = nil
-            return
-        }
-
         let id = room.roomId
         let replacement = RelationType.replacement.rawValue
         var descriptor: FetchDescriptor<SDRoomEvent>
-        if let marker = room.readMarkerTs {
+        if let marker = room.readMarkerTs
+            ?? (room.fullyRead == nil ? room.localUnreadBaselineTs : nil) {
             if let selfId = localUser {
                 descriptor = FetchDescriptor<SDRoomEvent>(
                     predicate: #Predicate {
@@ -1489,11 +1524,18 @@ public actor MatrixStoreWriter {
                 })
         }
 
-        unreadCount = try modelContext.fetchCount(descriptor)
         descriptor.sortBy = [SortDescriptor(\.ts), SortDescriptor(\.eventId)]
-        descriptor.fetchLimit = 1
-        room.effectiveUnread = max(room.unread, unreadCount)
-        room.firstUnreadEventId = try modelContext.fetch(descriptor).first?.eventId
+        let unreadRows = try modelContext.fetch(descriptor)
+        unreadCount = unreadRows.count
+        room.unread = unreadCount
+        room.effectiveUnread = unreadCount
+        room.firstUnreadEventId = unreadRows.first?.eventId
+        room.highlight = unreadRows.reduce(0) { count, row in
+            guard let event = try? decodeEvent(row), let localUser else { return count }
+            return count + (NotificationHighlight.matches(
+                event, localUser: UserId(unchecked: localUser),
+                keywords: notificationKeywords) ? 1 : 0)
+        }
     }
 }
 

@@ -173,8 +173,8 @@ struct StoreReaderTests {
                 highlightCount: 2)]))
         let detail = try #require(try reader(container).roomDetail(
             RoomId(unchecked: "!room:x")))
-        #expect(detail.unread == 4)
-        #expect(detail.highlight == 2)
+        #expect(detail.unread == 0)
+        #expect(detail.highlight == 0)
         #expect(detail.prevBatch == "p1")
         #expect(detail.memberCount == 1)
         #expect(detail.roomVersion == "12")

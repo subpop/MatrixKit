@@ -8,6 +8,21 @@
 /// test without a server.
 import Foundation
 
+/// Shared mention/keyword matching for stored badges and live notifications.
+public enum NotificationHighlight {
+    public static func matches(
+        _ event: MessageEvent, localUser: UserId, keywords: [String]
+    ) -> Bool {
+        guard let content = event.messageContent else { return false }
+        if content.mentions?.room == true
+            || content.mentions?.userIds?.contains(localUser) == true
+            || content.body.localizedStandardContains(localUser.value) {
+            return true
+        }
+        return keywords.contains { !$0.isEmpty && content.body.localizedStandardContains($0) }
+    }
+}
+
 /// Default notification mode for rooms of one type.
 public enum DefaultNotificationMode: Sendable, Equatable, CaseIterable {
     /// Notify for every message in the room.

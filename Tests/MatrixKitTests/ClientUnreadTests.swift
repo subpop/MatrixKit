@@ -9,7 +9,7 @@ import MatrixKitSwiftData
 
 /// Client-side unread rules, ported from the `RoomActor` suite to the
 /// writer's precompute (`effectiveUnread` / `firstUnreadEventId` on the
-/// room row). Same behaviors: server fallback, marker windowing,
+/// room row). Covers local baselines, marker windowing,
 /// receipt max-merge, edit/own-message exclusion, resolution healing.
 @Suite("Client-side unread")
 @MainActor
@@ -39,8 +39,8 @@ struct ClientUnreadTests {
                 timeline: events, unreadCount: unreadCount)]))
     }
 
-    @Test("a delta without counts keeps the stored server counts")
-    func omittedCountsKeepStored() async throws {
+    @Test("server-supplied counts are ignored")
+    func serverCountsIgnored() async throws {
         let (writer, container) = try stores()
         let roomId = RoomId(unchecked: "!r:x")
         try await writer.apply(SyncDelta(
@@ -49,8 +49,8 @@ struct ClientUnreadTests {
         try await writer.apply(SyncDelta(
             nextBatch: BatchToken("s2"),
             joined: [roomId: JoinedRoomDelta(accountData: [])]))
-        #expect(try row(container).unread == 3)
-        #expect(try row(container).highlight == 1)
+        #expect(try row(container).unread == 0)
+        #expect(try row(container).highlight == 0)
         try await writer.apply(SyncDelta(
             nextBatch: BatchToken("s3"),
             joined: [roomId: JoinedRoomDelta(unreadCount: 0, highlightCount: 0)]))
@@ -58,8 +58,8 @@ struct ClientUnreadTests {
         #expect(try row(container).highlight == 0)
     }
 
-    @Test("no marker falls back to the server count")
-    func noMarkerServerFallback() async throws {
+    @Test("no marker treats the first window as history")
+    func noMarkerStartsAtFirstWindow() async throws {
         let (writer, container) = try stores()
         try await applyTimeline(
             writer,
@@ -71,9 +71,9 @@ struct ClientUnreadTests {
         let stored = try row(container)
         #expect(stored.readMarkerTs == nil)
         #expect(stored.fullyRead == nil)
-        #expect(stored.effectiveUnread == 5)
-        // The raw server field is preserved for tests/diagnostics.
-        #expect(stored.unread == 5)
+        #expect(stored.localUnreadBaselineTs == 3)
+        #expect(stored.effectiveUnread == 0)
+        #expect(stored.unread == 0)
     }
 
     @Test("fully-read marker counts only newer messages")
@@ -163,8 +163,8 @@ struct ClientUnreadTests {
         #expect(try row(container).effectiveUnread == 0)
     }
 
-    @Test("effective count takes the max of server and client")
-    func effectiveTakesMax() async throws {
+    @Test("effective count ignores server counts after a read marker")
+    func effectiveIgnoresServer() async throws {
         let (writer, container) = try stores()
         try await applyTimeline(
             writer,
@@ -178,7 +178,108 @@ struct ClientUnreadTests {
         try await writer.apply(SyncDelta(
             nextBatch: BatchToken("s"),
             joined: [RoomId(unchecked: "!r:x"): markerDelta]))
-        #expect(try row(container).effectiveUnread == 5)
+        #expect(try row(container).effectiveUnread == 1)
+    }
+
+    @Test("sliding sync counts live mentions but not first-window history")
+    func slidingLiveHighlights() async throws {
+        let (writer, container) = try stores()
+        let roomId = RoomId(unchecked: "!r:x")
+        try await writer.setLocalUser(UserId(unchecked: "@me:x"))
+        var mention = snapshotMessage("hello", id: "$mention", ts: 3)
+        mention.content["m.mentions"] = .object([
+            "user_ids": .array([.string("@me:x")])
+        ])
+        let history = snapshotMessage("old", id: "$old", ts: 1)
+        try await writer.applySliding(SyncDelta(
+            nextBatch: BatchToken("p1"),
+            liveEventIds: [roomId: [mention.eventId]],
+            joined: [roomId: JoinedRoomDelta(
+                timeline: [history, mention], unreadCount: 19, highlightCount: 8)]))
+        #expect(try row(container).effectiveUnread == 1)
+        #expect(try row(container).highlight == 1)
+        try await writer.applySliding(SyncDelta(
+            nextBatch: BatchToken("p2"),
+            liveEventIds: [roomId: [mention.eventId]],
+            joined: [roomId: JoinedRoomDelta(timeline: [mention])]))
+        #expect(try row(container).highlight == 1)
+        try await writer.setFullyRead(roomId: roomId, eventId: mention.eventId)
+        #expect(try row(container).highlight == 0)
+    }
+
+    @Test("keyword changes re-evaluate unread highlights")
+    func keywordHighlights() async throws {
+        let (writer, container) = try stores()
+        let roomId = RoomId(unchecked: "!r:x")
+        try await writer.setLocalUser(UserId(unchecked: "@me:x"))
+        try await writer.applySliding(SyncDelta(
+            nextBatch: BatchToken("p1"),
+            liveEventIds: [roomId: []],
+            joined: [roomId: JoinedRoomDelta(timeline: [
+                snapshotMessage("old", id: "$old", ts: 1)
+            ])]))
+        try await writer.applySliding(SyncDelta(
+            nextBatch: BatchToken("p2"),
+            liveEventIds: [roomId: [EventId(unchecked: "$new")]],
+            joined: [roomId: JoinedRoomDelta(timeline: [
+                snapshotMessage("PiNg", id: "$new", ts: 2)
+            ])]))
+        #expect(try row(container).effectiveUnread == 1)
+        #expect(try row(container).highlight == 0)
+        try await writer.setNotificationKeywords(["ping"])
+        #expect(try row(container).highlight == 1)
+        try await writer.setNotificationKeywords([])
+        #expect(try row(container).highlight == 0)
+    }
+
+    @Test("classic sync counts new highlights after the initial window")
+    func classicHighlights() async throws {
+        let (writer, container) = try stores()
+        try await writer.setLocalUser(UserId(unchecked: "@me:x"))
+        try await applyTimeline(writer, [unreadMessage("old", ts: 1)])
+        var mention = snapshotMessage("hello", id: "$mention", ts: 2)
+        mention.content["m.mentions"] = .object(["room": .bool(true)])
+        try await applyTimeline(writer, [mention])
+        #expect(try row(container).effectiveUnread == 1)
+        #expect(try row(container).highlight == 1)
+        try await applyTimeline(writer, [mention])
+        #expect(try row(container).highlight == 1)
+    }
+
+    @Test("redacting an unread highlight clears its counts")
+    func redactedHighlight() async throws {
+        let (writer, container) = try stores()
+        try await writer.setLocalUser(UserId(unchecked: "@me:x"))
+        try await applyTimeline(writer, [unreadMessage("old", ts: 1)])
+        var mention = snapshotMessage("hi", id: "$mention", ts: 2)
+        mention.content["m.mentions"] = .object(["room": .bool(true)])
+        try await applyTimeline(writer, [mention])
+        #expect(try row(container).highlight == 1)
+        try await applyTimeline(writer, [redactionEvent("redaction", target: "mention", ts: 3)])
+        #expect(try row(container).effectiveUnread == 0)
+        #expect(try row(container).highlight == 0)
+    }
+
+    @Test("late decryption updates local unread and highlight counts")
+    func lateDecryption() async throws {
+        let (writer, container) = try stores()
+        let roomId = RoomId(unchecked: "!r:x")
+        try await writer.setLocalUser(UserId(unchecked: "@me:x"))
+        try await applyTimeline(writer, [unreadMessage("old", ts: 1)])
+        let ciphertext = MessageEvent(
+            type: "m.room.encrypted", eventId: EventId(unchecked: "$secret"),
+            sender: UserId(unchecked: "@alice:x"), originServerTs: 2,
+            content: [:])
+        try await applyTimeline(writer, [ciphertext])
+        #expect(try row(container).effectiveUnread == 0)
+        var plaintext = snapshotMessage("hi", id: "$secret", ts: 2)
+        plaintext.content["m.mentions"] = .object(["room": .bool(true)])
+        try await writer.replaceEvent(plaintext, roomId: roomId)
+        #expect(try row(container).effectiveUnread == 1)
+        #expect(try row(container).highlight == 1)
+        try await writer.setFullyRead(roomId: roomId, eventId: plaintext.eventId)
+        #expect(try row(container).effectiveUnread == 0)
+        #expect(try row(container).highlight == 0)
     }
 
     @Test("local mark-read clears the client count")

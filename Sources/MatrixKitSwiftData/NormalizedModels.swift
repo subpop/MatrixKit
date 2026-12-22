@@ -65,7 +65,7 @@ public final class SDRoom {
     public var highlight: Int
     /// Server-reported joined members; nil when no count has been synced.
     public var joinedMemberCount: Int?
-    /// Writer-precomputed badge count (`max(server, client estimate)`).
+    /// Writer-precomputed local unread message count.
     public var effectiveUnread: Int
     /// Oldest message-like event newer than the read marker, if any.
     public var firstUnreadEventId: String?
@@ -83,6 +83,8 @@ public final class SDRoom {
     public var fullyRead: String?
     /// Client-side read-marker timestamp (ms since epoch), if known.
     public var readMarkerTs: Int?
+    /// Boundary for the first synced window when no read marker is known.
+    public var localUnreadBaselineTs: Int?
     /// Newest event timestamp in the room. Drives room-list sorting
     /// without faulting the event history.
     public var latestMessageTs: Int
@@ -139,6 +141,7 @@ public final class SDRoom {
         prevBatch: String? = nil,
         fullyRead: String? = nil,
         readMarkerTs: Int? = nil,
+        localUnreadBaselineTs: Int? = nil,
         latestMessageTs: Int = 0,
         isSpace: Bool = false,
         isFavourite: Bool = false,
@@ -162,6 +165,7 @@ public final class SDRoom {
         self.prevBatch = prevBatch
         self.fullyRead = fullyRead
         self.readMarkerTs = readMarkerTs
+        self.localUnreadBaselineTs = localUnreadBaselineTs
         self.latestMessageTs = latestMessageTs
         self.isSpace = isSpace
         self.isFavourite = isFavourite
