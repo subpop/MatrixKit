@@ -126,7 +126,7 @@ struct RoomStateProviderTests {
 
     @Test("Hierarchy writes round-trip through the adapter")
     func hierarchy() async throws {
-        let (writer, adapter) = try adapter()
+        let (_, adapter) = try adapter()
         let spaceId = RoomId(unchecked: "!space:x")
         let child = RoomId(unchecked: "!room:x")
         let rows = [

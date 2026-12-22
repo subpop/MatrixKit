@@ -1441,7 +1441,7 @@ struct JoinCoalescingTests {
         let profile = harness.memberEvent(
             user: "@cresh:x", membership: "join", displayName: "Cresh",
             prevMembership: "join")
-        let timeline = await harness.rendered(events: [join, profile])
+        let timeline = harness.rendered(events: [join, profile])
         #expect(timeline.count == 1)
         #expect(timeline[0].kind == .state(
             type: "m.room.member", description: "@cresh:x joined"))
@@ -1455,7 +1455,7 @@ struct JoinCoalescingTests {
         let profile = harness.memberEvent(
             user: "@cresh:x", membership: "join", displayName: "Cresh",
             prevMembership: "join")
-        let timeline = await harness.rendered(events: [join, chat, profile])
+        let timeline = harness.rendered(events: [join, chat, profile])
         #expect(timeline.count == 2)
         #expect(timeline[0].kind == .state(
             type: "m.room.member", description: "@cresh:x joined"))
@@ -1469,7 +1469,7 @@ struct JoinCoalescingTests {
         let rename = harness.memberEvent(
             user: "@alice:x", membership: "join", displayName: "Alicia",
             prevMembership: "join", prevDisplayName: "Alice")
-        let timeline = await harness.rendered(events: [join, chat, rename])
+        let timeline = harness.rendered(events: [join, chat, rename])
         #expect(timeline.count == 3)
         if case .profileChange = timeline[2].kind {
         } else {
@@ -1484,7 +1484,7 @@ struct JoinCoalescingTests {
         let rename = harness.memberEvent(
             user: "@alice:x", membership: "join", displayName: "Alicia",
             prevMembership: "join", prevDisplayName: "Alice")
-        let timeline = await harness.rendered(events: [join, rename])
+        let timeline = harness.rendered(events: [join, rename])
         #expect(timeline.count == 2)
     }
 
@@ -1494,7 +1494,7 @@ struct JoinCoalescingTests {
         let join = harness.memberEvent(user: "@cresh:x", membership: "join")
         let leave = harness.memberEvent(
             user: "@cresh:x", membership: "leave", prevMembership: "join")
-        let timeline = await harness.rendered(events: [join, leave])
+        let timeline = harness.rendered(events: [join, leave])
         #expect(timeline.count == 2)
     }
 

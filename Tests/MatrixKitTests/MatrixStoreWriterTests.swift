@@ -558,7 +558,7 @@ struct MatrixStoreWriterTests {
         let echo = snapshotMessage("echo", id: "$echo", sender: "@me:x")
         let txn = TransactionId("t1")
         try await writer.stageEcho(echo, roomId: roomId, transactionId: txn)
-        #expect(try await writer.echoTransactionId(
+        #expect(await writer.echoTransactionId(
             for: EventId(unchecked: "$echo")) == txn)
         // Sync confirms the send: the echo row is replaced.
         var confirmed = snapshotMessage("echo", id: "$srv", sender: "@me:x")

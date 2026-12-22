@@ -12,6 +12,12 @@ extension VerificationSession {
     fileprivate func currentTransactionId() -> String { transactionId }
 }
 
+extension VerificationMonitor {
+    fileprivate func firstPendingRequest() -> IncomingVerificationRequest? {
+        pendingRequests.first
+    }
+}
+
 /// The monitor's outbound driver: start/accept/keys flow automatically off
 /// inbound traffic, SAS surfaces exactly once, MAC/done finish the flow,
 /// and broken flows fail paired with finish. Two monitors face each other
@@ -632,10 +638,10 @@ struct VerificationMonitorDriverTests {
         ) async throws -> String {
             let session = try await alice.monitor.requestVerification(
                 userId: bob.user, deviceId: bob.device)
-            let txn = await session.transactionId
+            let txn = await session.currentTransactionId()
             for _ in 0..<16 {
                 await pumpEncrypted(from: &alice, to: bob)
-                if let request = await bob.monitor.pendingRequests.first {
+                if let request = await bob.monitor.firstPendingRequest() {
                     _ = try await bob.monitor.acceptRequest(request)
                 }
                 await pumpEncrypted(from: &bob, to: alice)
